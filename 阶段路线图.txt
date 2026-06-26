@@ -1,0 +1,1478 @@
+﻿# 定制化 AI 客服项目阶段路线图
+
+## 项目总原则
+本项目必须按阶段推进，不允许一口气开发完整系统。
+每个阶段必须有明确目标、验收标准和不做范围。
+先做可交付闭环，再做增强能力。
+
+## Phase 0：需求与边界确认
+目标：确认项目第一版只做什么。
+要做：
+- 明确首发客户类型：本地生活商家。
+- 明确首发渠道：企业微信。
+- 明确第一版模式：AI 生成建议，人工确认发送。
+- 明确高风险场景：退款、投诉、差评、金额争议默认转人工。
+不做：
+- 不接个人微信自动化。
+- 不接美团、点评、抖音。
+- 不做全自动接管。
+
+## Phase 1：SaaS 多租户安全底座
+目标：从第一天按多商家 SaaS 设计。
+要做：
+- 商家租户 tenant_id。
+- 管理员和员工账号。
+- 角色权限。
+- 登录鉴权。
+- 操作审计。
+- 用量记录基础表。
+验收：
+- 不同商家数据互相不可见。
+- 所有业务数据都绑定 tenant_id。
+
+## Phase 2：企业微信人工客服工作台
+目标：先跑通人工客服闭环。
+要做：
+- 企业微信官方消息接入。
+- 接收客户消息。
+- 后台会话列表。
+- 人工回复。
+- 消息日志。
+验收：
+- 商家能在后台看到客户消息。
+- 员工能人工回复客户。
+- 每条消息有来源、发送人和时间记录。
+
+### Phase 2.15：学习提案应用请求与最终确认闸门
+目标：在已有学习提案人工审核和应用前变更预览之后，只增加生效前的应用请求记录与最终人工确认展示。
+要做：
+- 仅基于同租户 approve_for_later 学习提案和已有 change preview 创建 apply request。
+- request_status 只表达 pending_final_confirmation、cancelled、blocked 等门禁状态。
+- 展示来源提案、预览目标、影响检查摘要和风险确认状态。
+- 保持只读/门禁边界，不提供真实 apply 按钮、API 或写入逻辑。
+不做：
+- 不修改知识库、话术、商家规则、商家配置、模型设置、消息或发送记录。
+- 不接真实模型、向量库、外部 Hooks、平台发送或真实数据库。
+- 不把学习提案标记为已生效，也不开始 Phase 2.16。
+
+### Phase 2.16：应用请求最终确认决策与审计锁
+目标：在 Phase 2.15 的 apply request 和最终确认闸门之后，只增加人工最终确认决策记录、读取、状态展示和审计锁。
+要做：
+- 仅基于同租户 pending_final_confirmation apply request 记录 confirmation decision。
+- decision 只表达 confirm_for_later_execution、cancel_request、block_request 等门禁/审计语义。
+- request_status 可更新为 confirmed_for_later_execution、cancelled、blocked 等只读门禁状态。
+- 展示确认人、原因、风险确认状态、审计锁状态，以及未来执行前必须核验链路。
+- 保持审计锁边界，不提供真实 apply 按钮、API 或写入逻辑。
+不做：
+- 不修改知识库、话术、商家规则、商家配置、模型设置、消息或发送记录。
+- 不接真实模型、向量库、外部 Hooks、平台发送或真实数据库。
+- 不把最终确认决策、审计锁或学习提案标记为已生效，也不开始 Phase 2.17。
+
+### Phase 2.17：学习链路证据包与审计时间线 Read Model
+目标：把“反馈样本 -> 学习提案 -> 人工审核 -> 变更预览 -> 应用请求 -> 最终确认决策/审计锁”聚合为 tenant-scoped 只读证据包和审计时间线。
+要做：
+- 只读生成 evidence package，字段包括 evidence_package_id、tenant_id、learning_proposal_id、chain_status、chain_steps、evidence_refs、missing_steps、risk_summary、audit_lock_summary、generated_at。
+- chain_status 只表达审计追溯状态，例如 draft_only、reviewed、previewed、requested、confirmed_for_later_execution、blocked、cancelled、incomplete。
+- 聚合反馈来源、学习提案、人工审核、变更预览、应用请求、最终确认决策和审计锁状态。
+- 对缺失 preview、apply request、confirmation decision、audit lock 等环节输出 missing_steps，不补写数据。
+- 工作台展示证据包、链路步骤、缺失步骤、风险摘要和审计锁摘要，并明确只读证据包不代表已应用。
+不做：
+- 不修改知识库、话术、商家规则、商家配置、模型设置、消息或发送记录。
+- 不接真实模型、向量库、外部 Hooks、平台发送或真实数据库。
+- 不提供真实 apply 按钮、API、执行逻辑或已生效状态，也不开始 Phase 2.18。
+
+### Phase 2.18：学习链路验收快照与只读交付检查
+目标：基于已有学习链路证据包，增加 tenant-scoped 只读验收快照和交付检查展示，用于商家交付/内部验收说明当前链路是否具备可交付可解释性。
+要做：
+- 只读生成 acceptance snapshot，字段包括 acceptance_snapshot_id、tenant_id、snapshot_status、checklist_items、summary_counts、risk_items、handoff_notes、generated_at。
+- snapshot_status 只表达验收/交付检查状态，例如 ready_for_internal_review、needs_more_evidence、blocked_by_risk、incomplete。
+- 基于现有 evidence packages deterministic 聚合数量、状态分布、完整链路数量、缺失 preview/request/confirmation/audit lock 数量、blocked/cancelled/high risk/risk not acknowledged 数量和覆盖情况。
+- 展示可追溯反馈来源、人工审核、应用前预览、最终确认闸门、审计锁、阻断/取消/缺失证据、无真实生效/无平台发送等检查项。
+- 工作台展示 snapshot status、通过/未通过检查项、统计计数、风险项和交付说明。
+不做：
+- 不修改知识库、话术、商家规则、商家配置、模型设置、消息或发送记录。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出交付包。
+- 不创建、补全或修复缺失 preview、apply request、confirmation decision 或 audit lock。
+- 不提供真实 apply、export、send、sync、activate、live 按钮/API/执行逻辑或已生效状态，也不开始 Phase 2.19。
+
+### Phase 2.19：学习链路交付报告草案与脱敏预览
+目标：基于已有学习链路验收快照，增加 tenant-scoped 只读交付报告草案和脱敏预览，用于商家交付/内部验收前预览报告结构、摘要、风险说明和脱敏结果。
+要做：
+- 只读生成 delivery report preview，字段包括 delivery_report_preview_id、tenant_id、report_status、source_snapshot_id、report_sections、redaction_summary、risk_disclaimer、handoff_summary、generated_at。
+- report_status 只表达报告预览/交付检查状态，例如 preview_ready、needs_more_evidence、blocked_by_risk、incomplete。
+- 基于现有 acceptance snapshot deterministic 聚合项目阶段摘要、学习链路完整性摘要、通过/未通过检查项摘要、风险项摘要、审计锁与人工门禁说明。
+- 输出本地 deterministic 脱敏摘要，敏感片段只展示 redacted 或类别化说明，不暴露真实密钥、token、cookie、平台账号密码、手机号、身份证号或银行卡号。
+- 工作台展示报告草案、脱敏摘要、风险声明和交付说明，并明确只读报告草案不是已导出文件，不会发送给客户，不会写入知识库、话术、规则或模型配置。
+不做：
+- 不修改知识库、话术、商家规则、商家配置、模型设置、消息或发送记录。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库、真实导出服务或真实脱敏服务。
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel。
+- 不提供真实 export、download、send、sync、apply、activate、live 按钮/API/执行逻辑或已导出、已发送、已生效状态，也不开始 Phase 2.20。
+
+### Phase 2.20：交付报告导出请求与人工审批闸门
+目标：基于已有交付报告草案与脱敏预览，只增加 tenant-scoped 的导出请求记录、人工审批门禁状态和工作台展示。
+要做：
+- 仅基于当前租户可见的 delivery report preview 创建 report export request。
+- request_status 只表达 pending_approval、approved_for_later_export、rejected、blocked_by_risk 等门禁状态。
+- requested_format 只使用 pdf_candidate、docx_candidate、html_candidate 等未来候选格式标签。
+- blocked_by_risk、needs_more_evidence、incomplete 的报告预览不能直接批准；preview_ready 也必须先 pending approval。
+- 支持 approve、reject、block 人工审批决策记录；approve 只能表示 approved_for_later_export。
+- 工作台展示请求状态、候选格式、申请理由、审批决策、风险确认，并明确批准不等于已导出。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不提供真实 export、download、send、sync、apply、activate、live 按钮/API/执行逻辑或已导出、已发送、已生效状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.21。
+
+### Phase 2.21：交付报告导出执行计划与产物清单预览
+目标：基于已有交付报告导出请求与人工审批闸门，只增加 tenant-scoped 的导出执行计划、候选产物清单预览、脱敏检查摘要和风险阻断说明。
+要做：
+- 只读生成 export plan，字段包括 export_plan_id、tenant_id、report_export_request_id、delivery_report_preview_id、plan_status、planned_format、planned_filename、artifact_manifest_preview、redaction_check_summary、risk_items、generated_at。
+- plan_status 只表达计划状态，例如 plan_ready、waiting_for_approval、blocked_by_risk、incomplete。
+- planned_format 只能来自 request 的候选格式标签，例如 pdf_candidate、docx_candidate、html_candidate。
+- planned_filename 只能是候选文件名字符串，不代表真实文件。
+- 只有 approved_for_later_export 且 source preview 可见、approval 决策完整、风险已确认、脱敏检查清晰的 request 可以得到 plan_ready。
+- pending_approval 映射 waiting_for_approval；rejected 或 blocked_by_risk 映射 blocked_by_risk。
+- 缺少 preview、request、approval、风险未确认或脱敏摘要异常时只输出 incomplete 或 blocked_by_risk，不创建、补全或修复缺失链路。
+- 增加 artifact manifest preview，展示 artifact_type、candidate_name、source_report_preview_id、redaction_required、would_include_sections、not_generated_reason。
+- 工作台展示导出执行计划、候选格式、候选文件名、产物清单预览、脱敏检查和风险项，并明确它不是已导出文件、没有生成报告文件、不会发送给客户。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不提供真实 export、download、send、sync、apply、activate、live 按钮/API/执行逻辑或已导出、已发送、已生效状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.22。
+
+### Phase 2.22：导出计划最终确认与不可执行保护
+目标：基于已有交付报告导出执行计划与产物清单预览，只增加 tenant-scoped 的最终确认决策、不可执行保护、执行锁和工作台展示。
+要做：
+- 仅基于当前租户可见 export plan 记录最终确认、取消或阻断决策。
+- decision 只表达 confirm_for_later_generation、cancel_generation、block_generation 等门禁/审计语义。
+- 只有 plan_status=plan_ready、风险已确认、脱敏检查 clear、manifest preview 完整的 export plan 可以记录 confirm_for_later_generation。
+- waiting_for_approval、incomplete、blocked_by_risk 的 export plan 只能取消或阻断，不能确认。
+- 展示确认人、原因、风险确认状态、execution lock、阻断原因和不可执行状态。
+- execution lock 只表示未来真实导出前必须重新核验 tenant / plan / request / redaction / manifest / decision / risk 链路。
+- 工作台明确确认不等于已生成文件，没有 PDF/Word/Excel/HTML 文件，也不会下载、发送、同步平台或应用学习提案。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不提供真实 export、download、send、sync、apply、activate、live 按钮/API/执行逻辑或已生成、已导出、已发送、已生效状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.23。
+
+### Phase 2.23：交付报告导出审计证据包与执行前复核清单
+目标：基于已有交付报告草案、导出请求、导出执行计划和最终确认闸门，只增加 tenant-scoped 的导出审计证据包与执行前复核清单 read model。
+要做：
+- 只读生成 export audit evidence package，字段包括 export_audit_evidence_package_id、tenant_id、report_preview_id、report_export_request_id、export_plan_id、export_plan_confirmation_id、package_status、evidence_steps、missing_steps、risk_items、pre_execution_checklist、created_at。
+- package_status 只表达执行前复核状态，例如 ready_for_pre_execution_review、waiting_for_confirmation、blocked_by_risk、incomplete_evidence。
+- 聚合 delivery report preview、report export request、export plan、export plan confirmation 的状态、操作者、原因、风险确认和 execution lock。
+- 对缺失 preview、request、plan、confirmation 的环节只输出 missing_steps 和 checklist 提醒，不创建、补全或修复缺失记录。
+- 执行前复核清单展示权限、脱敏、manifest preview、风险确认、最终确认、客户交付方式和未来执行链路复核要求。
+- 即使完整链路 ready，也只能返回 executable_now=false 或等价不可执行状态。
+- 工作台展示导出审计证据包、执行前复核清单、缺失步骤、风险项和不可执行说明，并明确这不是已生成文件，也不会发送给客户。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不提供真实 export、download、send、sync、apply、activate、live 按钮/API/执行逻辑或已生成、已导出、已发送、已生效状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.24。
+
+### Phase 2.24：交付报告导出执行预检与失败原因视图
+目标：基于 Phase 2.23 的 export audit evidence package，只增加 tenant-scoped 的导出执行预检与失败原因只读视图，用于未来真实导出前判断当前链路是否满足预检。
+要做：
+- 只读生成 export execution preflight，字段包括 export_execution_preflight_id、tenant_id、export_audit_evidence_package_id、preflight_status、checked_steps、failure_reasons、manual_actions_required、blocking_risk_items、created_at。
+- preflight_status 只表达预检语义，例如 preflight_ready_for_future_execution、waiting_for_pre_execution_review、blocked_by_risk、incomplete_evidence。
+- 完整 ready 的 evidence package 可以得到 preflight_ready_for_future_execution，但仍必须 executable_now=false。
+- 缺少证据步骤、未最终确认、清单未 ready、存在风险项、execution lock 不满足时，只输出 waiting/incomplete/blocked 状态和 deterministic failure reasons，不补写缺失业务记录。
+- 工作台展示导出执行预检状态、检查步骤、失败原因、人工事项、阻断风险项和不可执行说明，并明确这是未来真实导出前的预检，不是已生成文件，也不会发送给客户。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不提供真实 export、download、send、sync、apply、activate、live 按钮/API/执行逻辑或已生成、已导出、已发送、已生效状态。
+- 不创建真实后台导出任务、队列、worker、文件路径或下载地址。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.25。
+
+### Phase 2.25：交付报告导出执行申请占位与二次人工授权闸门
+目标：基于 Phase 2.24 的 export execution preflight，只增加 tenant-scoped 的导出执行申请占位、申请人、申请原因、二次授权要求、授权状态、阻断原因和不可执行锁。
+要做：
+- 仅基于当前租户可见的 export execution preflight 创建执行申请占位。
+- request_status 只表达 requested_for_future_execution、waiting_for_second_authorization、blocked_before_execution、cancelled_before_execution 等门禁/占位状态。
+- 只有 preflight_status=preflight_ready_for_future_execution 的 preflight 可以创建 requested_for_future_execution 或 waiting_for_second_authorization。
+- 如果 second_authorization_required=true，必须进入 waiting_for_second_authorization，不能表达已授权、已排队或已执行。
+- waiting_for_pre_execution_review、incomplete_evidence、blocked_by_risk 的 preflight 不能创建 future execution request，只能返回阻断原因或记录 blocked/cancelled 门禁占位。
+- 展示申请人、申请原因、二次授权要求、授权状态、execution lock、阻断原因和 executable_now=false。
+- 工作台明确这是申请占位，不是已排队任务，不会生成文件，也不会发送给客户。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不提供真实 export、download、send、sync、apply、queue、worker、job id、文件路径或下载地址。
+- 不创建真实后台导出任务、队列或 worker。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.26。
+
+### Phase 2.26：导出执行申请二次人工授权决策与执行锁审计
+目标：基于 Phase 2.25 的 export execution request 占位，只增加 tenant-scoped 的二次人工授权决策、执行锁审计和不可执行保护展示。
+要做：
+- 仅基于当前租户可见的 export execution request 记录授权通过、拒绝、阻断或撤销门禁决策。
+- authorization_decision 只表达门禁/审计语义：authorize_for_future_execution、reject_future_execution、block_before_execution、revoke_future_execution_authorization。
+- 只有 request_status=waiting_for_second_authorization 或 requested_for_future_execution 且风险已确认、execution lock 存在、preflight/evidence/request 链路完整的申请占位可以记录 authorize_for_future_execution。
+- blocked_before_execution 或 cancelled_before_execution 的申请只能拒绝、阻断或撤销，不能授权。
+- 展示授权人、授权原因、风险确认、authorization decision、execution lock、阻断原因和 executable_now=false。
+- execution lock 只表示未来真实导出前仍必须再次核验 tenant / preflight / request / authorization / risk / execution environment 链路。
+- 工作台明确授权通过不等于已排队任务，不会生成文件，也不会发送给客户。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不提供真实 export、download、send、sync、apply、queue、worker、job id、文件路径或下载地址。
+- 不创建真实后台导出任务、队列或 worker。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.27。
+
+### Phase 2.27：导出授权链路证据包与最终只读验收快照
+目标：基于 Phase 2.20-2.26 的导出门禁链路，只增加 tenant-scoped 的授权链路证据包与最终只读验收快照，用于内部最终验收说明当前链路是否证据完整、风险可见、授权状态清晰。
+要做：
+- 只读生成 export authorization evidence snapshot，字段包括 export_authorization_evidence_snapshot_id、tenant_id、report_preview_id、report_export_request_id、export_plan_id、export_plan_confirmation_id、export_audit_evidence_package_id、export_execution_preflight_id、export_execution_request_id、export_execution_authorization_id、snapshot_status、evidence_steps、missing_steps、risk_items、final_readiness_checks、created_at。
+- snapshot_status 只表达最终只读验收语义，例如 ready_for_internal_final_review、waiting_for_authorization、blocked_by_risk、incomplete_evidence。
+- 聚合 delivery report preview、report export request、export plan、export plan confirmation、export audit evidence package、export execution preflight、export execution request、export execution authorization 的状态、操作者、原因、风险确认和 execution lock。
+- 缺少任一步时只输出 missing_steps 和 final_readiness_checks，不创建、补全或修复缺失记录。
+- 完整且授权通过的链路可以得到 ready_for_internal_final_review，但仍必须 executable_now=false。
+- blocked、rejected、revoked、cancelled、unacknowledged risk 或 execution lock 不满足时，输出 deterministic risk_items 和阻断/等待/不完整状态。
+- 工作台展示导出授权链路证据包、snapshot status、证据步骤、缺失步骤、风险项、最终检查项和不可执行说明。
+- 工作台明确这是最终只读验收，不是已排队任务，不会生成文件，也不会发送给客户。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不提供真实 export、download、send、sync、apply、queue、worker、job id、文件路径或下载地址。
+- 不创建真实后台导出任务、队列或 worker。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.28。
+
+### Phase 2.28：最终验收快照交付总览与内部移交说明视图
+目标：基于 Phase 2.27 的最终只读验收快照，只增加 tenant-scoped 的交付总览与内部移交说明视图，用于商家/内部人员查看当前交付链路总览、可移交说明、仍需人工处理事项、风险摘要和不可执行说明。
+要做：
+- 只读生成 export handoff overview，字段包括 export_handoff_overview_id、tenant_id、export_authorization_evidence_snapshot_id、handoff_status、handoff_sections、operator_notes、merchant_visible_summary、internal_actions_required、risk_summary、created_at。
+- handoff_status 只表达只读移交语义，例如 ready_for_internal_handoff_review、waiting_for_final_snapshot、blocked_by_risk、incomplete_handoff_evidence。
+- 聚合 Phase 2.27 的 snapshot status、evidence steps、missing steps、risk items 和 final readiness checks，整理为可展示的 handoff sections、内部操作说明、商家可读摘要和风险摘要。
+- 缺少 snapshot 或 snapshot 未 ready 时，只在 internal_actions_required / risk_summary 中报告，不补写缺失记录。
+- 完整且 ready 的最终验收快照可以得到 ready_for_internal_handoff_review，但仍必须 executable_now=false。
+- 工作台展示 handoff status、merchant visible summary、handoff sections、operator notes、internal actions required、risk summary 和不可执行说明。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不提供真实 export、download、send、sync、apply、queue、worker、job id、文件路径或下载地址。
+- 不创建真实后台导出任务、队列或 worker。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.29。
+
+### Phase 2.29：交付总览确认记录与不可交付保护
+目标：基于 Phase 2.28 的 handoff overview，只增加 tenant-scoped 的交付总览确认记录与不可交付保护，用于内部人员记录确认、退回、阻断或取消门禁决策；确认不等于生成交付物，也不等于发送给客户。
+要做：
+- 增加 export handoff confirmation 记录，字段包括 export_handoff_confirmation_id、tenant_id、export_handoff_overview_id、confirmation_decision、confirmed_by、confirmation_reason、merchant_summary_acknowledged、risk_acknowledged、delivery_lock、blocking_or_return_reasons、created_at。
+- confirmation_decision 只表达门禁/审计语义，例如 confirm_for_future_delivery_review、return_for_revision、block_before_delivery、cancel_before_delivery。
+- 只有当前租户可见且 handoff_status=ready_for_internal_handoff_review、商家摘要已确认、风险已确认、delivery lock 存在且上游链路完整的 overview 可以记录 confirm_for_future_delivery_review。
+- waiting_for_final_snapshot、incomplete_handoff_evidence、blocked_by_risk 的 overview 不能确认，只能 return/block/cancel。
+- 商家摘要未确认、风险未确认、delivery lock 缺失或上游 snapshot/handoff 链路不完整时，必须阻断或保持不可交付。
+- 工作台展示确认人、确认原因、商家摘要确认、风险确认、confirmation decision、delivery lock、阻断/退回原因和不可交付保护。
+- 即使确认通过，也必须保持 deliverable_now=false 或 executable_now=false，并明确确认通过不等于已生成交付文件，不会发送给客户。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不生成真实交付包、压缩包、附件或客户可下载链接。
+- 不提供真实 export、download、send、sync、apply、queue、worker、job id、文件路径或下载地址。
+- 不创建真实后台导出任务、队列、worker、交付任务或 delivered 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.30。
+
+### Phase 2.30：客户交付方式确认占位与交付前复核说明
+目标：基于 Phase 2.29 的 handoff confirmation，只增加 tenant-scoped 的客户交付方式确认占位和交付前复核说明；确认方式不等于生成交付物，也不等于发送给客户。
+要做：
+- 增加 customer delivery method confirmation 记录，字段包括 customer_delivery_method_confirmation_id、tenant_id、export_handoff_confirmation_id、delivery_method_status、delivery_method_type、confirmed_by、confirmation_reason、customer_contact_reviewed、delivery_instructions_reviewed、delivery_lock、waiting_or_blocking_reasons、created_at。
+- delivery_method_status 只表达 method_confirmed_for_future_review、waiting_for_customer_method_review、blocked_before_customer_delivery、cancelled_before_customer_delivery 等门禁/占位语义。
+- delivery_method_type 只表达 manual_review_required、offline_customer_contact、platform_delivery_later 等未来复核标签，不代表已发送、已交付或已同步。
+- 只有当前租户可见且 confirmation_decision=confirm_for_future_delivery_review、客户联系方式已复核、交付说明已复核、delivery lock 存在且上游链路完整的 handoff confirmation 可以记录 method_confirmed_for_future_review。
+- return_for_revision、block_before_delivery、cancel_before_delivery 的 handoff confirmation 不能确认客户交付方式，只能记录 waiting、blocked 或 cancelled 占位状态。
+- 客户联系方式未复核、交付说明未复核、delivery lock 缺失或上游链路不完整时，必须阻断或保持不可交付。
+- 工作台展示客户交付方式占位、确认人、确认原因、客户联系方式复核、交付说明复核、delivery lock、阻断/等待原因和不可交付说明。
+- 即使方式确认通过，也必须保持 deliverable_now=false 或 executable_now=false，并明确不会生成附件、不会发送客户、不会产生下载链接。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不生成真实交付包、压缩包、附件或客户可下载链接。
+- 不提供真实 export、download、send、sync、apply、queue、worker、job id、文件路径或下载地址。
+- 不创建真实后台导出任务、队列、worker、交付任务或 delivered 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.31。
+
+### Phase 2.31：客户交付方式复核证据包与不可发送检查
+目标：基于 Phase 2.30 的客户交付方式确认占位，只增加 tenant-scoped 的只读复核证据包和不可发送检查视图，用于商家或内部人员查看交付方式、上游链路、缺失步骤、风险项和发送前检查。
+要做：
+- 只读生成 customer delivery method evidence package，字段包括 customer_delivery_method_evidence_package_id、tenant_id、customer_delivery_method_confirmation_id、package_status、evidence_steps、missing_steps、risk_items、pre_send_checks、created_at。
+- package_status 只表达复核/检查语义，例如 ready_for_presend_review、waiting_for_delivery_method、blocked_by_risk、incomplete_evidence。
+- 聚合客户交付方式确认、交付总览确认、最终验收快照/内部移交等已有只读链路信息。
+- 完整链路可以显示 ready_for_presend_review，但必须仍然保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- 缺失、退回、阻断、取消、未确认、风险未确认、锁缺失等情况，只能体现在 missing_steps / risk_items / pre_send_checks 中，不补写替代记录。
+- 工作台展示证据包状态、证据步骤、缺失项、风险项和发送前检查结果，并明确没有发送、下载、交付、同步或执行按钮。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不生成真实交付包、压缩包、附件或客户可下载链接。
+- 不提供真实 export、download、send、sync、apply、queue、worker、job id、文件路径或下载地址。
+- 不创建真实后台导出任务、队列、worker、交付任务或 delivered 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.32。
+
+### Phase 2.32：发送前复核确认记录与不可发送锁
+目标：基于 Phase 2.31 的客户交付方式复核证据包，只增加 tenant-scoped 的发送前复核确认记录、退回/阻断/取消门禁状态和不可发送锁，用于内部人员记录人工确认结果。
+要做：
+- 增加 pre-send review confirmation 记录，字段包括 pre_send_review_confirmation_id、tenant_id、customer_delivery_method_evidence_package_id、decision、status、reviewer_user_id、reason、risk_acknowledged、lock_state、blocking_reasons、created_at。
+- decision 只表达 confirm_for_future_presend_review、return_for_missing_evidence、block_presend_review、cancel_presend_review 等门禁语义。
+- status 只表达 confirmed_for_future_presend_review、returned_for_missing_evidence、blocked_for_presend_review、cancelled_for_presend_review 等只读门禁状态。
+- 只有当前租户可见且 package_status=ready_for_presend_review、风险已确认、不可发送锁存在、缺失步骤为空、风险项为空、必需 pre_send_checks 满足的证据包可以记录 confirm_for_future_presend_review。
+- waiting_for_delivery_method、incomplete_evidence、blocked_by_risk 的证据包不能确认，只能退回、阻断或取消。
+- 风险未确认、锁缺失或证据链缺口必须阻断确认或保持不可发送。
+- 工作台展示发送前复核确认状态、原因、锁状态、阻断/退回说明和不可发送保护。
+- 即使确认通过，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不生成真实交付包、压缩包、附件或客户可下载链接。
+- 不提供真实 export、download、send、sync、apply、queue、worker、job id、文件路径或下载地址。
+- 不创建真实后台导出任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.33。
+
+### Phase 2.33：发送前复核确认链路证据包与不可发送预检视图
+目标：基于 Phase 2.31 的客户交付方式复核证据包和 Phase 2.32 的发送前复核确认记录，只增加 tenant-scoped 的只读复核确认链路证据包与不可发送预检视图。
+要做：
+- 只读生成 pre-send review evidence package，字段包括 pre_send_review_evidence_package_id、tenant_id、pre_send_review_confirmation_id、customer_delivery_method_evidence_package_id、package_status、evidence_steps、missing_steps、risk_items、pre_send_preflight_checks、created_at。
+- package_status 只表达检查/复核语义，例如 ready_for_internal_presend_review、waiting_for_presend_confirmation、blocked_by_presend_risk、incomplete_presend_evidence。
+- 聚合客户交付方式证据包、发送前复核确认、风险确认、不可发送锁、缺失步骤和预检项。
+- 完整链路可以显示 ready_for_internal_presend_review，但必须仍然保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- 缺少 Phase 2.32 确认、缺少 Phase 2.31 证据、退回、阻断、取消、风险未确认、锁缺失等情况，只能体现在 missing_steps / risk_items / pre_send_preflight_checks 中，不补写替代记录。
+- 工作台展示发送前复核确认链路证据包/不可发送预检，包括状态、证据步骤、缺失项、风险项、预检项和不可发送说明。
+不做：
+- 不生成 PDF/Word/Excel/HTML 文件，不写磁盘，不下载，不发送，不同步平台。
+- 不生成真实交付包、压缩包、附件或客户可下载链接。
+- 不提供真实 export、download、send、sync、apply、queue、worker、job id、文件路径或下载地址。
+- 不创建真实后台导出任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.34。
+
+### Phase 2.34：客户发送申请占位与最终人工授权闸门
+目标：基于 Phase 2.33 的发送前复核确认链路证据包与不可发送预检视图，只增加 tenant-scoped 的客户发送申请占位、退回/阻断/取消记录和最终人工授权闸门。
+要做：
+- 增加 customer send request 记录，字段包括 customer_send_request_id、tenant_id、pre_send_review_evidence_package_id、request_status、requested_by、request_reason、recipient_reviewed、message_preview_reviewed、risk_acknowledged、send_lock、blocking_reasons、created_at。
+- request_status 只表达 pending_final_send_authorization、returned_for_presend_evidence、blocked_before_customer_send、cancelled_before_customer_send 等门禁/占位语义。
+- 只有当前租户可见且 package_status=ready_for_internal_presend_review、收件人已复核、消息预览已复核、风险已确认、send lock 存在、缺失步骤为空、风险项为空、必需 pre_send_preflight_checks 满足的证据包可以创建 pending_final_send_authorization。
+- waiting_for_presend_confirmation、incomplete_presend_evidence、blocked_by_presend_risk 的证据包不能创建 pending final send authorization，只能记录退回、阻断或取消占位状态。
+- 风险未确认、send lock 缺失、收件人/消息预览未复核或上游证据链缺口必须阻断 pending 授权申请。
+- 工作台展示客户发送申请占位/最终人工授权闸门、申请状态、来源预检、申请原因、收件人复核、消息预览复核、风险确认、send lock、阻断/退回原因和不可发送说明。
+- 即使申请创建成功，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求或附件链接按钮/API/执行逻辑。
+- 不创建真实后台发送任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.35。
+
+### Phase 2.35：客户发送最终授权决策与不可发送审计锁
+目标：基于 Phase 2.34 的客户发送申请占位与最终人工授权闸门，只增加 tenant-scoped 的客户发送最终授权决策、拒绝/阻断/撤销记录和不可发送审计锁。
+要做：
+- 增加 customer send authorization decision 记录，字段包括 customer_send_authorization_decision_id、tenant_id、customer_send_request_id、decision、authorization_status、authorized_by、decision_reason、risk_acknowledged、audit_lock、send_lock、blocking_reasons、created_at。
+- decision 只表达 authorize_for_future_customer_send、reject_customer_send_request、block_customer_send_request、revoke_customer_send_authorization 等门禁/审计语义。
+- authorization_status 只表达 authorized_for_future_customer_send、rejected_before_customer_send、blocked_before_customer_send、revoked_before_customer_send 等不可发送授权状态。
+- 只有当前租户可见且 request_status=pending_final_send_authorization、收件人已复核、消息预览已复核、风险已确认、audit lock 存在、send lock 存在且上游证据链完整的申请可以记录 authorize_for_future_customer_send。
+- returned_for_presend_evidence、blocked_before_customer_send、cancelled_before_customer_send 的 customer send request 不能授权，只能记录拒绝、阻断或撤销。
+- 风险未确认、audit lock 缺失、send lock 缺失、收件人/消息预览未复核或上游证据链缺口必须阻断授权。
+- 工作台展示客户发送最终授权决策/不可发送审计锁、授权状态、来源申请、决策原因、风险确认、audit lock、send lock、阻断原因和不可发送说明。
+- 即使授权成功，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求或附件链接按钮/API/执行逻辑。
+- 不创建真实后台发送任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.36。
+
+### Phase 2.36：客户发送授权链路证据包与最终只读发送验收快照
+目标：基于 Phase 2.33 预检证据包、Phase 2.34 客户发送申请和 Phase 2.35 最终授权决策，只增加 tenant-scoped 的只读客户发送授权链路证据包与最终发送验收快照。
+要做：
+- 只读生成 customer send authorization snapshot，字段包括 customer_send_authorization_snapshot_id、tenant_id、customer_send_authorization_decision_id、customer_send_request_id、pre_send_review_evidence_package_id、snapshot_status、evidence_steps、missing_steps、risk_items、final_send_checks、audit_lock_summary、send_lock_summary、created_at。
+- snapshot_status 只表达验收/复核语义，例如 ready_for_internal_customer_send_review、waiting_for_customer_send_authorization、blocked_by_customer_send_risk、incomplete_customer_send_evidence。
+- 聚合 Phase 2.33 预检证据包、Phase 2.34 客户发送申请、Phase 2.35 最终授权决策、风险确认、audit lock 和 send lock。
+- 完整链路可以显示 ready_for_internal_customer_send_review，但必须仍然保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- 缺少授权决策、缺少发送申请、缺少预检证据、reject/block/revoke、风险未确认、audit lock 缺失或 send lock 缺失，只能输出 missing_steps / risk_items / final_send_checks，不补写替代记录。
+- 工作台展示客户发送授权链路证据包/最终只读发送验收快照，包含状态、证据步骤、缺失项、风险项、最终发送检查、audit lock、send lock 和不可发送说明。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求或附件链接按钮/API/执行逻辑。
+- 不创建真实后台发送任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.37。
+
+### Phase 2.37：客户发送最终只读总览与内部移交说明视图
+目标：基于 Phase 2.36 客户发送授权链路证据包与最终只读发送验收快照，只增加 tenant-scoped 的只读客户发送最终总览与内部移交说明视图。
+要做：
+- 只读生成 customer send handoff overview，字段包括 customer_send_handoff_overview_id、tenant_id、customer_send_authorization_snapshot_id、overview_status、merchant_visible_summary、handoff_sections、internal_followup_actions、risk_summary、final_send_readiness、created_at。
+- overview_status 只表达总览/移交语义，例如 ready_for_internal_customer_send_handoff、waiting_for_customer_send_snapshot、blocked_by_customer_send_risk、incomplete_customer_send_handoff。
+- 聚合 Phase 2.36 最终只读发送验收快照、风险项、缺失步骤、final send checks、audit lock 和 send lock 摘要。
+- 完整 Phase 2.36 快照可以显示 ready_for_internal_customer_send_handoff，但必须仍然保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- 缺少 Phase 2.36 快照、快照 waiting/incomplete/blocked、风险未确认、audit lock 缺失或 send lock 缺失，只能体现在 risk_summary、internal_followup_actions、handoff_sections 和 final_send_readiness 中，不补写替代记录。
+- 工作台展示客户发送最终只读总览/内部移交说明，包含状态、商家可见摘要、移交区块、内部跟进行动、风险摘要、最终发送准备度和不可发送说明。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求或附件链接按钮/API/执行逻辑。
+- 不创建真实后台发送任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.38。
+
+### Phase 2.38：客户发送总览确认记录与不可发送保护
+目标：基于 Phase 2.37 的客户发送最终只读总览与内部移交说明视图，只增加 tenant-scoped 的客户发送总览确认、退回、阻断或取消记录，并保持不可发送保护。
+要做：
+- 增加 customer send handoff confirmation 记录，字段包括 customer_send_handoff_confirmation_id、tenant_id、customer_send_handoff_overview_id、decision、confirmation_status、confirmed_by、confirmation_reason、risk_acknowledged、handoff_lock、send_lock、created_at。
+- decision 只表达门禁/确认语义，例如 confirm_for_future_customer_send_review、return_customer_send_handoff、block_customer_send_handoff、cancel_customer_send_handoff。
+- confirmation_status 只表达门禁/确认状态，例如 confirmed_for_future_customer_send_review、returned_for_customer_send_handoff、blocked_for_customer_send_handoff、cancelled_for_customer_send_handoff。
+- 只有当前租户可见且 overview_status=ready_for_internal_customer_send_handoff、风险已确认、handoff lock 存在、send lock 存在、上游证据链完整的 Phase 2.37 overview 可以记录 confirm_for_future_customer_send_review。
+- waiting_for_customer_send_snapshot、incomplete_customer_send_handoff、blocked_by_customer_send_risk 的 overview 不能确认，只能记录 return、block 或 cancel 门禁记录。
+- 风险未确认、handoff lock 缺失、send lock 缺失或上游证据链缺口必须阻断确认或保持不可发送。
+- 工作台展示客户发送总览确认记录/不可发送保护，包含确认状态、来源总览、确认原因、风险确认、handoff lock、send lock、阻断/退回原因和不可发送说明。
+- 即使确认成功，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求或附件链接按钮/API/执行逻辑。
+- 不创建真实后台发送任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.39。
+
+### Phase 2.39：客户发送总览确认链路证据包与最终不可发送复核清单
+目标：基于 Phase 2.36 快照、Phase 2.37 客户发送总览和 Phase 2.38 总览确认记录，只增加 tenant-scoped 的只读客户发送总览确认链路证据包与最终不可发送复核清单。
+要做：
+- 只读生成 customer send handoff evidence package，字段包括 customer_send_handoff_evidence_package_id、tenant_id、customer_send_handoff_confirmation_id、customer_send_handoff_overview_id、customer_send_authorization_snapshot_id、package_status、evidence_steps、missing_steps、risk_items、final_no_send_checks、audit_lock_summary、created_at。
+- package_status 只表达证据/复核语义，例如 ready_for_final_customer_send_review、waiting_for_customer_send_handoff_confirmation、blocked_by_final_customer_send_risk、incomplete_customer_send_handoff_evidence。
+- 聚合 Phase 2.36 快照、Phase 2.37 总览、Phase 2.38 总览确认、风险确认、audit lock、handoff lock 和 send lock。
+- 完整确认链路可以显示 ready_for_final_customer_send_review，但必须仍然保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- 缺少 Phase 2.38 确认、缺少 Phase 2.37 overview、缺少 Phase 2.36 snapshot、return/block/cancel、风险未确认、handoff lock 缺失或 send lock 缺失，只能体现在 missing_steps / risk_items / final_no_send_checks 中，不补写替代记录。
+- 工作台展示客户发送总览确认链路证据包/最终不可发送复核清单，包含状态、证据步骤、缺失项、风险项、最终不可发送检查、audit/handoff/send lock 和不可发送说明。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求或附件链接按钮/API/执行逻辑。
+- 不创建真实后台发送任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.40。
+
+### Phase 2.40：客户发送最终执行预检与失败原因视图
+目标：基于 Phase 2.39 的客户发送总览确认链路证据包与最终不可发送复核清单，只增加 tenant-scoped 的只读客户发送最终执行预检与失败原因视图。
+要做：
+- 只读生成 customer send execution preflight，字段包括 customer_send_execution_preflight_id、tenant_id、customer_send_handoff_evidence_package_id、preflight_status、failure_reasons、manual_actions、risk_items、preflight_checks、send_lock_summary、created_at。
+- preflight_status 只表达未来客户发送执行前预检语义，例如 ready_for_future_customer_send_execution、waiting_for_final_customer_send_review、blocked_before_customer_send_execution、incomplete_customer_send_preflight。
+- 完整 Phase 2.39 package 可以显示 ready_for_future_customer_send_execution，但必须仍然保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- Phase 2.39 package 为 waiting/incomplete/blocked、缺少证据、风险未确认、handoff lock 缺失或 send lock 缺失时，只能体现在 failure_reasons、manual_actions、risk_items、preflight_checks 和 send_lock_summary 中，不补写替代记录。
+- 工作台展示客户发送最终执行预检/失败原因视图，包含预检状态、失败原因、人工跟进行动、风险项、预检项、send lock 摘要和不可发送说明。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求或附件链接按钮/API/执行逻辑。
+- 不创建真实后台发送任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.41。
+
+### Phase 2.41：客户发送执行申请占位与二次人工授权闸门
+目标：基于 Phase 2.40 的客户发送最终执行预检与失败原因视图，只增加 tenant-scoped 的客户发送执行申请占位、退回/阻断/取消记录和二次人工授权闸门。
+要做：
+- 增加 customer send execution request 记录，字段包括 customer_send_execution_request_id、tenant_id、customer_send_execution_preflight_id、request_status、requested_by、request_reason、second_authorization_required、risk_acknowledged、execution_lock、send_lock、blocking_reasons、created_at。
+- request_status 只表达 pending_second_send_authorization、returned_for_customer_send_preflight、blocked_before_customer_send_execution、cancelled_before_customer_send_execution 等门禁/占位语义。
+- 只有当前租户可见且 preflight_status=ready_for_future_customer_send_execution、风险已确认、execution lock 存在、send lock 存在、失败原因为空、风险项为空、必要 preflight checks 满足的 Phase 2.40 preflight 可以创建 pending_second_send_authorization。
+- waiting_for_final_customer_send_review、incomplete_customer_send_preflight、blocked_before_customer_send_execution 的 preflight 不能创建 pending second send authorization，只能记录退回、阻断或取消占位状态。
+- 风险未确认、execution lock 缺失、send lock 缺失或上游证据链缺口必须阻断 pending 二次授权申请。
+- 工作台展示客户发送执行申请占位/二次人工授权闸门、申请状态、来源预检、申请原因、二次授权要求、风险确认、execution lock、send lock、阻断/退回原因和不可发送说明。
+- 即使申请创建成功，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求或附件链接按钮/API/执行逻辑。
+- 不创建真实后台发送任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.42。
+
+### Phase 2.42：客户发送执行申请二次人工授权决策与执行锁审计
+目标：基于 Phase 2.41 的客户发送执行申请占位与二次人工授权闸门，只增加 tenant-scoped 的客户发送执行二次授权决策记录和执行锁/发送锁审计。
+要做：
+- 增加 customer send execution authorization decision 记录，字段包括 customer_send_execution_authorization_id、tenant_id、customer_send_execution_request_id、decision、authorization_status、authorized_by、decision_reason、risk_acknowledged、execution_lock、send_lock、blocking_reasons、created_at。
+- decision 只表达 authorize_for_future_customer_send_execution、reject_customer_send_execution_request、block_customer_send_execution_request、revoke_customer_send_execution_authorization 等门禁/审计语义。
+- authorization_status 只表达 authorized_for_future_customer_send_execution、rejected_before_customer_send_execution、blocked_before_customer_send_execution、revoked_before_customer_send_execution 等未来执行前状态。
+- 只有当前租户可见且 request_status=pending_second_send_authorization、风险已确认、execution lock 存在、send lock 存在、来源 Phase 2.40 preflight 仍 ready、阻断原因为空且上游证据链完整的 Phase 2.41 request 可以记录 authorize_for_future_customer_send_execution。
+- returned_for_customer_send_preflight、blocked_before_customer_send_execution、cancelled_before_customer_send_execution，以及来源 waiting/incomplete/blocked 的链路不能授权，只能记录 reject、block 或 revoke 类审计决策。
+- 风险未确认、execution lock 缺失、send lock 缺失或上游证据链缺口必须阻断 authorize_for_future_customer_send_execution。
+- 工作台展示客户发送执行二次授权决策/执行锁审计、授权状态、来源执行申请、决策原因、风险确认、execution lock、send lock、阻断原因和不可发送/不可执行说明。
+- 即使授权通过，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求或附件链接按钮/API/执行逻辑。
+- 不创建真实后台发送任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.43。
+
+### Phase 2.43：客户发送执行授权链路证据包与最终只读执行验收快照
+目标：基于 Phase 2.40 的客户发送最终执行预检、Phase 2.41 的客户发送执行申请占位、Phase 2.42 的二次人工授权决策，只增加 tenant-scoped 的客户发送执行授权链路证据包和最终只读执行验收快照。
+要做：
+- 只读生成 customer send execution authorization evidence package，字段包括 customer_send_execution_authorization_evidence_package_id、tenant_id、customer_send_execution_preflight_id、customer_send_execution_request_id、customer_send_execution_authorization_id、snapshot_status、evidence_steps、missing_steps、risk_items、final_execution_checks、audit_lock、execution_lock、send_lock、created_at。
+- snapshot_status 只表达最终只读验收语义，例如 ready_for_internal_customer_send_execution_acceptance、waiting_for_customer_send_execution_authorization_chain、incomplete_customer_send_execution_authorization_chain、blocked_customer_send_execution_authorization_chain。
+- 聚合 Phase 2.40 preflight、Phase 2.41 execution request、Phase 2.42 authorization decision 的状态、操作者、原因、风险确认、execution lock、send lock 和只读审计边界。
+- 完整且授权通过的链路可以显示 ready_for_internal_customer_send_execution_acceptance，但必须仍然保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- 缺少 preflight / request / authorization 任一环节时，只能返回 waiting / incomplete 状态并列出 missing_steps，不写替代记录。
+- rejected / blocked / revoked / returned / cancelled / risk not acknowledged / missing locks / upstream gap 等情况必须进入 blocked/risk 类状态，并列出 risk_items 和 final_execution_checks。
+- 工作台展示客户发送执行授权链路证据包/最终只读执行验收快照，包含状态、证据步骤、缺失项、风险项、最终执行检查、audit lock、execution lock、send lock 和不可发送/不可投递/不可执行说明。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求或附件链接按钮/API/执行逻辑。
+- 不创建真实后台发送任务、队列、worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务，也不开始 Phase 2.44。
+
+### Phase 2.44：客户发送执行最终只读总览与内部移交说明视图
+目标：基于 Phase 2.43 的客户发送执行授权链路证据包与最终只读执行验收快照，只增加 tenant-scoped 的客户发送执行最终只读总览和内部移交说明视图。
+要做：
+- 只读生成 customer send execution final overview，字段包括 customer_send_execution_final_overview_id、tenant_id、customer_send_execution_authorization_evidence_package_id、overview_status、handoff_status、execution_chain_summary、evidence_summary、missing_steps、risk_items、internal_handoff_notes、final_readiness_checks、audit_lock、execution_lock、send_lock、generated_at。
+- overview_status 只表达最终内部移交总览语义，例如 ready_for_internal_customer_send_execution_handoff、waiting_for_customer_send_execution_acceptance_snapshot、incomplete_customer_send_execution_acceptance_snapshot、blocked_customer_send_execution_handoff。
+- handoff_status 只表达内部接棒讨论状态，例如 ready_for_internal_handoff_discussion、waiting_for_acceptance_snapshot_review、incomplete_acceptance_snapshot_review、blocked_by_execution_risk。
+- 完整且 ready 的 Phase 2.43 快照可以进入 ready_for_internal_customer_send_execution_handoff，但必须仍然保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- 缺少 Phase 2.43 快照、Phase 2.43 waiting / incomplete 时，只能返回 waiting / incomplete 状态并列出 missing_steps，不写替代记录。
+- Phase 2.43 blocked / risk / rejected / revoked / cancelled / risk not acknowledged / missing locks / upstream gap 必须进入 blocked/risk 类总览，并保留 risk_items、internal_handoff_notes 和 final_readiness_checks。
+- 工作台展示客户发送执行最终总览/内部移交说明，包含 overview status、handoff status、执行链路摘要、证据摘要、缺失步骤、风险项、内部移交说明、audit lock、execution lock、send lock 和不可发送/不可投递/不可执行说明。
+- generated_at 仅表示只读视图生成时间，不代表真实发送、投递、排队、开始、完成或执行时间。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不创建确认记录、执行申请、发送任务、队列任务、下载地址、平台请求、消息或 sent/delivered 状态。
+- 不补写或修复 Phase 2.43 证据包、验收快照、执行预检、执行申请或二次授权决策。
+- 不提供真实发送按钮、真实执行 API、确认/授权按钮、下载入口、平台同步入口、队列任务或后台 worker。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- 不开始 Phase 2.45。
+
+### Phase 2.45：客户发送执行总览确认记录与不可执行保护
+目标：基于 Phase 2.44 的客户发送执行最终只读总览与内部移交说明视图，只增加 tenant-scoped 的客户发送执行总览确认记录和不可执行保护，用于人工确认当前执行总览是否可进入后续内部复核/交付讨论，或记录退回、阻断、取消原因。
+要做：
+- 增加 customer send execution overview confirmation 记录，字段包括 customer_send_execution_overview_confirmation_id、tenant_id、customer_send_execution_final_overview_id、decision、confirmation_status、confirmed_by、decision_reason、risk_acknowledged、audit_lock、execution_lock、send_lock、created_at。
+- decision 只表达门禁/确认语义，例如 confirm_for_future_customer_send_execution_review、return_customer_send_execution_overview、block_customer_send_execution_overview、cancel_customer_send_execution_overview。
+- confirmation_status 只表达门禁/确认状态，例如 confirmed_for_future_customer_send_execution_review、returned_before_customer_send_execution_review、blocked_before_customer_send_execution_review、cancelled_before_customer_send_execution_review。
+- 只有当前租户可见且 overview_status=ready_for_internal_customer_send_execution_handoff、handoff_status=ready_for_internal_handoff_discussion、风险已确认、audit lock 存在、execution lock 存在、send lock 存在、缺失项为空、风险项为空的 Phase 2.44 overview，才允许记录 confirm_for_future_customer_send_execution_review。
+- Phase 2.44 waiting / incomplete / blocked / risk 状态不能确认，只能记录 return、block 或 cancel 类 gate 决策。
+- 风险未确认、audit lock / execution lock / send lock 缺失、缺失项或风险项存在时，必须阻断确认或保持不可执行。
+- 工作台展示客户发送执行总览确认/不可执行保护，包含 confirmation status、来源 final overview、decision、decision reason、risk acknowledgement、audit lock、execution lock、send lock、退回/阻断/取消原因和不可发送/不可投递/不可执行说明。
+- 即使确认成功，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求、附件链接、执行申请或执行按钮/API/执行逻辑。
+- 不创建执行申请、发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不写回 Phase 2.44 overview，不补写或修复缺失证据。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- 不开始 Phase 2.46。
+
+### Phase 2.46：客户发送执行总览确认链路证据包与最终不可执行复核清单
+目标：基于 Phase 2.43 的客户发送执行授权链路证据包、Phase 2.44 的最终只读总览与内部移交说明、Phase 2.45 的总览确认记录，只增加 tenant-scoped 的客户发送执行总览确认链路证据包和最终不可执行复核清单，用于内部复核链路证据是否完整、确认记录是否清晰、风险和锁是否可见，并再次明确当前仍不可真实发送/投递/执行。
+要做：
+- 只读生成 customer send execution overview confirmation evidence package / final non-executable checklist，字段包括 customer_send_execution_overview_confirmation_evidence_package_id、tenant_id、customer_send_execution_authorization_evidence_package_id、customer_send_execution_final_overview_id、customer_send_execution_overview_confirmation_id、package_status、evidence_steps、missing_steps、risk_items、final_non_executable_checks、audit_lock、execution_lock、send_lock、generated_at。
+- package_status 只表达最终不可执行复核语义，例如 ready_for_final_customer_send_execution_non_executable_review、waiting_for_customer_send_execution_overview_confirmation_chain、incomplete_customer_send_execution_overview_confirmation_chain、blocked_customer_send_execution_overview_confirmation_chain。
+- 聚合 Phase 2.43 evidence package / acceptance snapshot、Phase 2.44 final overview、Phase 2.45 overview confirmation 的状态、来源 ID、缺失项、风险项、风险确认、audit lock、execution lock、send lock 和只读审计边界。
+- 完整且 confirmed 的链路可以进入 ready_for_final_customer_send_execution_non_executable_review，但必须仍然保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- 缺少 Phase 2.43 / Phase 2.44 / Phase 2.45 任一环节时，只能返回 waiting / incomplete 状态并列出 missing_steps，不写替代记录。
+- Phase 2.43 / Phase 2.44 blocked/risk，或 Phase 2.45 returned / blocked / cancelled / risk not acknowledged / missing locks / upstream gap 必须进入 blocked/risk 类状态，并保留 risk_items 和 final_non_executable_checks。
+- 工作台展示客户发送执行总览确认链路证据包/最终不可执行复核清单，包含 package status、证据步骤、缺失步骤、风险项、最终不可执行检查、audit lock、execution lock、send lock 和不可发送/不可投递/不可执行说明。
+- generated_at 仅表示只读视图生成时间，不代表真实发送、投递、排队、开始、完成或执行时间。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求、附件链接、执行申请、确认/授权按钮或执行按钮/API/执行逻辑。
+- 不创建确认记录、执行申请、发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不写回 Phase 2.43 / Phase 2.44 / Phase 2.45，不补写或修复缺失证据。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- 不开始 Phase 2.47。
+
+### Phase 2.47：客户发送执行最终复核预检与失败原因视图
+目标：基于 Phase 2.46 的客户发送执行总览确认链路证据包与最终不可执行复核清单，只增加 tenant-scoped 的客户发送执行最终复核预检与失败原因视图，用于说明当前链路是否满足未来人工讨论条件、哪些失败原因仍存在、为什么当前仍不可真实发送/投递/执行。
+要做：
+- 只读生成 customer send execution final review preflight / failure reason view，字段包括 customer_send_execution_final_review_preflight_id、tenant_id、customer_send_execution_overview_confirmation_evidence_package_id、preflight_status、failure_reasons、evidence_steps、missing_steps、risk_items、final_review_checks、audit_lock、execution_lock、send_lock、generated_at。
+- preflight_status 只表达最终复核预检语义，例如 ready_for_future_customer_send_execution_review_preflight、waiting_for_customer_send_execution_non_executable_review、incomplete_customer_send_execution_non_executable_review、blocked_customer_send_execution_review_preflight。
+- 仅读取 Phase 2.46 package / final non-executable checklist，不写回 Phase 2.46，不补写缺失证据。
+- 完整且 ready 的 Phase 2.46 package 可以进入 ready_for_future_customer_send_execution_review_preflight，但必须仍然保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- 缺少 Phase 2.46 package、Phase 2.46 waiting / incomplete 时，只能返回 waiting / incomplete 状态并列出 missing_steps 和 failure_reasons，不写替代记录。
+- Phase 2.46 blocked/risk、风险未确认、audit lock / execution lock / send lock 缺失、final non-executable checks 不满足时，必须进入 blocked/risk 类预检，并保留 risk_items、failure_reasons 和 final_review_checks。
+- 工作台展示客户发送执行最终复核预检/失败原因视图，包含 preflight status、failure reasons、证据步骤、缺失步骤、风险项、最终复核检查、audit lock、execution lock、send lock 和不可发送/不可投递/不可执行说明。
+- generated_at 仅表示只读视图生成时间，不代表真实发送、投递、排队、开始、完成或执行时间。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求、附件链接、执行申请、确认/授权按钮或执行按钮/API/执行逻辑。
+- 不创建执行申请、确认记录、发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不写回 Phase 2.46，不补写或修复缺失证据。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- 不开始 Phase 2.48。
+
+### Phase 2.48：客户发送执行最终复核申请占位与人工授权闸门
+目标：基于 Phase 2.47 的客户发送执行最终复核预检与失败原因视图，只增加 tenant-scoped 的客户发送执行最终复核申请占位和人工授权闸门，用于人工记录当前最终复核预检是否可以进入未来人工授权讨论，或记录退回、阻断、取消原因。
+要做：
+- 增加 customer send execution final review request / authorization gate placeholder，字段包括 customer_send_execution_final_review_request_id、tenant_id、customer_send_execution_final_review_preflight_id、decision、request_status、requested_by、decision_reason、risk_acknowledged、audit_lock、execution_lock、send_lock、failure_reasons、risk_items、sendable_now、deliverable_now、executable_now、created_at。
+- decision 只表达门禁语义，例如 request_final_customer_send_execution_authorization、return_customer_send_execution_final_review、block_customer_send_execution_final_review、cancel_customer_send_execution_final_review。
+- request_status 只表达门禁状态，例如 pending_final_customer_send_execution_authorization、returned_before_final_customer_send_execution_authorization、blocked_before_final_customer_send_execution_authorization、cancelled_before_final_customer_send_execution_authorization。
+- 仅读取当前租户可见的 Phase 2.47 final review preflight，不写回 Phase 2.47，不补写缺失证据。
+- 只有 preflight_status=ready_for_future_customer_send_execution_review_preflight、failure reasons 为空、risk items 为空、风险已确认、audit lock / execution lock / send lock 存在、final review checks 全部满足时，才允许创建 pending_final_customer_send_execution_authorization。
+- Phase 2.47 waiting / incomplete / blocked / risk 状态不能进入授权，只能记录 return / block / cancel 类 gate 决策。
+- 工作台展示客户发送执行最终复核申请/人工授权闸门，包含 request status、来源 final review preflight、decision、decision reason、risk acknowledgement、failure reasons、risk items、audit lock、execution lock、send lock 和不可发送/不可投递/不可执行说明。
+- created_at 仅表示占位记录时间，不代表真实发送、投递、排队、开始、完成或执行时间。
+- 即使 pending authorization，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求、附件链接、真实执行申请、确认/授权按钮或执行按钮/API/执行逻辑。
+- 不创建真实执行申请、真实发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不写回 Phase 2.47，不补写或修复缺失证据。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- 不开始 Phase 2.49。
+
+### Phase 2.49：客户发送执行最终复核授权决策与执行锁审计
+目标：基于 Phase 2.48 的客户发送执行最终复核申请占位与人工授权闸门，只增加 tenant-scoped 的客户发送执行最终复核授权决策和执行锁审计，用于人工记录授权、拒绝、阻断或撤销决策，并审计 audit lock / execution lock / send lock 是否存在。
+要做：
+- 增加 customer send execution final review authorization decision / execution-lock audit 记录，字段包括 customer_send_execution_final_review_authorization_id、tenant_id、customer_send_execution_final_review_request_id、decision、authorization_status、authorized_by、decision_reason、risk_acknowledged、audit_lock、execution_lock、send_lock、failure_reasons、risk_items、sendable_now、deliverable_now、executable_now、created_at。
+- decision 只表达门禁/审计语义，例如 authorize_for_future_customer_send_execution_final_review、reject_customer_send_execution_final_review_request、block_customer_send_execution_final_review_request、revoke_customer_send_execution_final_review_authorization。
+- authorization_status 只表达门禁状态，例如 authorized_for_future_customer_send_execution_final_review、rejected_before_customer_send_execution_final_review、blocked_before_customer_send_execution_final_review、revoked_before_customer_send_execution_final_review。
+- 仅读取当前租户可见的 Phase 2.48 final review request 和当前 Phase 2.47 final review preflight，不写回 Phase 2.48，不补写缺失证据。
+- 只有 request_status=pending_final_customer_send_execution_authorization、风险已确认、audit lock / execution lock / send lock 存在、failure reasons 为空、risk items 为空、gate reasons 为空且上游 Phase 2.47 preflight 仍 ready 的 Phase 2.48 request，才允许记录 authorize_for_future_customer_send_execution_final_review。
+- Phase 2.48 returned / blocked / cancelled / waiting / incomplete 状态不能授权，只能记录 reject / block / revoke 类 gate 决策。
+- 工作台展示客户发送执行最终复核授权决策/执行锁审计，包含 authorization status、来源 final review request、decision、decision reason、risk acknowledgement、failure reasons、risk items、audit lock、execution lock、send lock 和不可发送/不可投递/不可执行说明。
+- created_at 仅表示授权记录时间，不代表真实发送、投递、排队、开始、完成或执行时间。
+- 即使授权通过，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求、附件链接、执行申请、确认/授权按钮或执行按钮/API/执行逻辑。
+- 不创建真实执行申请、真实发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不写回 Phase 2.48，不补写或修复缺失证据。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- 不开始 Phase 2.50。
+
+### Phase 2.50：客户发送执行最终复核授权链路证据包与最终只读验收快照
+目标：基于 Phase 2.47 的客户发送执行最终复核预检、Phase 2.48 的最终复核申请占位、Phase 2.49 的最终复核授权决策，只增加 tenant-scoped 的客户发送执行最终复核授权链路证据包与最终只读验收快照，用于内部最终验收当前链路证据是否完整、授权状态是否清晰、风险和 audit lock / execution lock / send lock 是否可见，并再次明确当前仍不可真实发送、投递或执行。
+要做：
+- 增加 customer send execution final review authorization evidence package / final read-only acceptance snapshot Read Model，字段包括 customer_send_execution_final_review_authorization_evidence_package_id、tenant_id、customer_send_execution_final_review_preflight_id、customer_send_execution_final_review_request_id、customer_send_execution_final_review_authorization_id、snapshot_status、evidence_steps、missing_steps、risk_items、final_acceptance_checks、audit_lock、execution_lock、send_lock、sendable_now、deliverable_now、executable_now、generated_at。
+- snapshot_status 只表达内部只读验收状态，例如 ready_for_internal_customer_send_execution_final_acceptance、waiting_for_customer_send_execution_final_review_authorization_chain、incomplete_customer_send_execution_final_review_authorization_chain、blocked_customer_send_execution_final_review_authorization_chain。
+- 仅读取当前租户可见的 Phase 2.47 final review preflight、Phase 2.48 final review request 和 Phase 2.49 final review authorization，不写回 Phase 2.47 / 2.48 / 2.49，不补写缺失证据。
+- 完整且授权通过的链路可以进入 ready_for_internal_customer_send_execution_final_acceptance，但仍必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- 缺少 Phase 2.47 / 2.48 / 2.49 任一环节时返回 waiting / incomplete 类状态，并列出 missing_steps。
+- Phase 2.47 blocked/risk、Phase 2.48 returned/blocked/cancelled、Phase 2.49 rejected/blocked/revoked、风险未确认、audit lock / execution lock / send lock 缺失、上游 ready 失效时，返回 blocked/risk 类状态，并保留 risk_items。
+- 工作台展示客户发送执行最终复核授权链路证据包 / 最终只读验收快照，包含 snapshot status、证据步骤、缺失步骤、风险项、final acceptance checks、audit lock、execution lock、send lock 和不可发送/不可投递/不可执行说明。
+- generated_at 仅作只读视图生成时间，不代表真实发送、投递、排队、开始、完成或执行时间。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接或客户可访问链接。
+- 不提供发送、下载、交付、同步、queue、worker、job id、平台请求、附件链接、执行申请、确认/授权按钮或执行按钮/API/执行逻辑。
+- 不创建授权记录、执行申请、真实发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不写回 Phase 2.47 / 2.48 / 2.49，不补写或修复缺失证据。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- 不开始 Phase 2.51。
+
+### Phase 2.51：客户发送执行最终复核只读总览与内部移交说明视图
+目标：基于 Phase 2.50 的客户发送执行最终复核授权链路证据包与最终只读验收快照，只增加 tenant-scoped 的客户发送执行最终复核只读总览与内部移交说明视图，用于内部查看当前最终复核授权链路是否可以进入内部移交讨论，并清楚展示证据摘要、缺失步骤、风险项、锁状态和不可发送/不可投递/不可执行说明。
+要做：
+- 增加 customer send execution final review overview / internal handoff note view Read Model，字段包括 customer_send_execution_final_review_overview_id、tenant_id、customer_send_execution_final_review_authorization_evidence_package_id、overview_status、handoff_status、execution_chain_summary、evidence_summary、missing_steps、risk_items、internal_handoff_notes、final_readiness_checks、audit_lock、execution_lock、send_lock、sendable_now、deliverable_now、executable_now、generated_at。
+- overview_status / handoff_status 只表达内部移交讨论状态，例如 ready_for_internal_customer_send_execution_final_review_handoff、waiting_for_customer_send_execution_final_acceptance_snapshot、incomplete_customer_send_execution_final_acceptance_snapshot、blocked_customer_send_execution_final_review_handoff。
+- 仅读取当前租户可见的 Phase 2.50 final review authorization evidence package / final acceptance snapshot，不写回 Phase 2.50，不补写或修复缺失证据。
+- 完整且 ready 的 Phase 2.50 快照可以进入 ready_for_internal_customer_send_execution_final_review_handoff，但仍必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- Phase 2.50 缺失、waiting、incomplete 时返回 waiting / incomplete 类状态，并列出 missing_steps，不能写替代记录。
+- Phase 2.50 blocked/risk/rejected/revoked/cancelled、风险项存在，或 ready 快照 audit lock / execution lock / send lock 缺口时，返回 blocked/risk 类状态，并保留 risk_items 和锁原因。
+- 工作台展示客户发送执行最终复核总览 / 内部移交说明，包含 overview status、handoff status、证据摘要、缺失步骤、风险项、internal handoff notes、readiness checks、audit lock、execution lock、send lock 和不可发送/不可投递/不可执行说明。
+- generated_at 仅作只读视图生成时间，不代表真实发送、投递、排队、开始、完成或执行时间。
+不做：
+- 不做真实发送、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接、文件路径、外部请求 ID 或客户可访问链接。
+- 不提供发送、下载、交付、同步、export、queue、worker、job id、平台请求、附件链接、执行申请、确认/授权按钮或执行按钮/API/执行逻辑。
+- 不创建执行申请、真实发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不写回 Phase 2.50，不补写或修复缺失证据。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- 不开始 Phase 2.52。
+
+### Phase 2.52：客户发送执行最终复核总览确认记录与不可执行保护
+目标：基于 Phase 2.51 的客户发送执行最终复核只读总览与内部移交说明视图，只增加 tenant-scoped 的客户发送执行最终复核总览确认记录与不可执行保护，用于人工确认当前最终复核总览是否可以进入后续内部移交/收口讨论，或记录退回、阻断、取消原因；即使确认成功，也仍然不可真实发送、不可投递、不可执行。
+要做：
+- 增加 customer_send_execution_final_review_overview_confirmation 门禁确认记录，字段包括 customer_send_execution_final_review_overview_confirmation_id、tenant_id、customer_send_execution_final_review_overview_id、decision、confirmation_status、confirmed_by、decision_reason、risk_acknowledged、audit_lock、execution_lock、send_lock、sendable_now、deliverable_now、executable_now、created_at。
+- decision 只表达门禁语义：confirm_for_future_customer_send_execution_final_review_handoff、return_customer_send_execution_final_review_overview、block_customer_send_execution_final_review_overview、cancel_customer_send_execution_final_review_overview。
+- confirmation_status 只表达门禁状态：confirmed_for_future_customer_send_execution_final_review_handoff、returned_before_customer_send_execution_final_review_handoff、blocked_before_customer_send_execution_final_review_handoff、cancelled_before_customer_send_execution_final_review_handoff。
+- 仅基于当前租户可见的 Phase 2.51 final review overview 记录 gate-only 确认、退回、阻断或取消决策，不写回 Phase 2.51，不补写缺失证据。
+- 只有 overview_status=ready_for_internal_customer_send_execution_final_review_handoff、handoff_status 可进入内部移交讨论、风险已确认、audit lock 存在、execution lock 存在、send lock 存在、missing_steps 为空、risk_items 为空的 Phase 2.51 overview，才允许记录 confirm_for_future_customer_send_execution_final_review_handoff。
+- Phase 2.51 waiting / incomplete / blocked / risk 状态不能确认，只能记录 return / block / cancel 类 gate 决策。
+- 风险未确认、audit lock / execution lock / send lock 缺失、missing_steps 或 risk_items 存在时，必须阻断确认或保持不可执行。
+- 工作台展示客户发送执行最终复核总览确认 / 不可执行保护，包含 confirmation status、来源 Phase 2.51 overview、decision、decision reason、risk acknowledgement、audit/execution/send lock、退回/阻断/取消原因、不可发送/不可投递/不可执行说明。
+- created_at 仅表示门禁记录创建时间，不代表生效、真实发送、投递、排队、开始、完成或执行时间。
+- 所有输出必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+不做：
+- 不做真实发送、真实投递、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接、文件路径、外部请求 ID 或客户可访问链接。
+- 不提供发送、下载、交付、同步、export、queue、worker、job id、平台请求、附件链接、执行申请、确认/授权按钮或执行按钮/API/执行逻辑。
+- 不创建真实执行申请、真实发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不写回 Phase 2.51，不补写或修复缺失证据。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- Phase 2.52 仅作为 Phase 2.53 的只读来源。
+
+### Phase 2.53：客户发送执行最终复核总览确认链路证据包与最终不可执行复核清单
+目标：基于 Phase 2.50 的客户发送执行最终复核授权链路证据包与最终只读验收快照、Phase 2.51 的最终复核只读总览与内部移交说明、Phase 2.52 的最终复核总览确认记录，只增加 tenant-scoped 的客户发送执行最终复核总览确认链路证据包与最终不可执行复核清单。用于内部最终复核链路证据是否完整、确认记录是否清晰、风险与 audit lock / execution lock / send lock 是否可见，并再次明确当前仍不可真实发送、投递或执行。
+要做：
+- 增加 customer_send_execution_final_review_overview_confirmation_evidence_package Read Model，字段包括 customer_send_execution_final_review_overview_confirmation_evidence_package_id、tenant_id、customer_send_execution_final_review_authorization_evidence_package_id、customer_send_execution_final_review_overview_id、customer_send_execution_final_review_overview_confirmation_id、package_status、evidence_steps、missing_steps、risk_items、final_non_executable_checks、audit_lock、execution_lock、send_lock、sendable_now、deliverable_now、executable_now、generated_at。
+- package_status 只表达最终不可执行复核状态，例如 ready_for_final_customer_send_execution_final_review_non_executable_review、waiting_for_customer_send_execution_final_review_overview_confirmation_chain、incomplete_customer_send_execution_final_review_overview_confirmation_chain、blocked_customer_send_execution_final_review_overview_confirmation_chain。
+- 仅读取当前租户可见的 Phase 2.50 final review authorization evidence package / final acceptance snapshot、Phase 2.51 final review overview 和 Phase 2.52 final review overview confirmation，不写回 Phase 2.50 / 2.51 / 2.52，不补写或修复缺失证据。
+- 完整且 confirmed 的链路可以进入 ready_for_final_customer_send_execution_final_review_non_executable_review，但仍必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- 缺少 Phase 2.50 / Phase 2.51 / Phase 2.52 任一环节时，只能返回 waiting / incomplete 状态并列出 missing_steps，不能写替代记录。
+- Phase 2.50 / Phase 2.51 blocked/risk，或 Phase 2.52 returned / blocked / cancelled / risk not acknowledged / missing locks / upstream gap，必须进入 blocked/risk 类状态，并保留 risk_items 与 final_non_executable_checks。
+- 工作台展示客户发送执行最终复核总览确认链路证据包 / 最终不可执行复核清单，包含 package status、证据步骤、缺失步骤、风险项、final non-executable checks、audit/execution/send lock、来源 Phase 2.50/2.51/2.52、不可发送/不可投递/不可执行说明。
+- generated_at 仅表示只读视图生成时间，不代表生效、真实发送、投递、排队、开始、完成或执行时间。
+不做：
+- 不做真实发送、真实投递、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接、文件路径、外部请求 ID 或客户可访问链接。
+- 不提供发送、下载、交付、同步、export、queue、worker、job id、平台请求、附件链接、执行申请、确认/授权按钮或执行按钮/API/执行逻辑。
+- 不创建真实执行申请、真实发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不写回 Phase 2.50 / 2.51 / 2.52，不补写或修复缺失证据。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- Phase 2.53 仅作为 Phase 2.54 的只读来源。
+
+### Phase 2.54：客户发送执行最终复核总览确认链路预检与失败原因视图
+目标：基于 Phase 2.53 的客户发送执行最终复核总览确认链路证据包与最终不可执行复核清单，只增加 tenant-scoped 的客户发送执行最终复核总览确认链路预检与失败原因视图。它用于说明当前最终复核总览确认链路是否满足未来人工讨论/收口预检条件、哪些失败原因仍存在、哪些人工动作需要补齐，以及为什么当前仍不可真实发送、投递或执行。
+要做：
+- 增加 customer_send_execution_final_review_overview_confirmation_preflight Read Model，字段包括 customer_send_execution_final_review_overview_confirmation_preflight_id、tenant_id、customer_send_execution_final_review_overview_confirmation_evidence_package_id、preflight_status、failure_reasons、manual_actions_required、evidence_steps、missing_steps、risk_items、final_review_overview_confirmation_checks、audit_lock、execution_lock、send_lock、sendable_now、deliverable_now、executable_now、generated_at。
+- preflight_status 只表达预检语义，例如 ready_for_future_customer_send_execution_final_review_overview_confirmation_preflight、waiting_for_customer_send_execution_final_review_overview_confirmation_review、incomplete_customer_send_execution_final_review_overview_confirmation_preflight、blocked_customer_send_execution_final_review_overview_confirmation_preflight。
+- 仅读取当前租户可见的 Phase 2.53 final review overview confirmation evidence package / final non-executable checklist，不写回 Phase 2.53，不补写或修复缺失证据。
+- 完整且 ready 的 Phase 2.53 package 可以进入 ready preflight，但仍必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+- Phase 2.53 缺失、waiting、incomplete 时，只能返回 waiting / incomplete 状态，并列出 missing_steps、failure_reasons、manual_actions_required，不能写替代记录。
+- Phase 2.53 blocked/risk、风险未确认、audit lock / execution lock / send lock 缺失、final non-executable checks 不满足时，必须进入 blocked/risk 类预检，并保留 risk_items、failure_reasons 和 final_review_overview_confirmation_checks。
+- 工作台展示客户发送执行最终复核总览确认链路预检 / 失败原因，包含 preflight status、failure reasons、manual actions required、证据步骤、缺失步骤、风险项、final review overview confirmation checks、audit/execution/send lock、来源 Phase 2.53、不可发送/不可投递/不可执行说明。
+- generated_at 仅表示只读视图生成时间，不代表生效、真实发送、投递、排队、开始、完成或执行时间。
+不做：
+- 不做真实发送、真实投递、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接、文件路径、外部请求 ID 或客户可访问链接。
+- 不提供发送、下载、交付、同步、export、queue、worker、job id、平台请求、附件链接、执行申请、确认/授权按钮或执行按钮/API/执行逻辑。
+- 不创建真实执行申请、真实发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不写回 Phase 2.53，不补写或修复缺失证据。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- Phase 2.54 仅作为 Phase 2.55 的来源。
+
+### Phase 2.55：客户发送执行最终复核总览确认链路预检申请占位与人工授权闸门
+目标：基于 Phase 2.54 的客户发送执行最终复核总览确认链路预检与失败原因视图，只增加 tenant-scoped 的客户发送执行最终复核总览确认链路预检申请占位与人工授权闸门。它用于人工记录当前 2.54 预检是否可以进入未来人工授权/收口讨论，或记录退回、阻断、取消原因；即使申请创建成功，也仍然不可真实发送、不可投递、不可执行。
+要做：
+- 增加 customer_send_execution_final_review_overview_confirmation_request 门禁申请记录，字段包括 customer_send_execution_final_review_overview_confirmation_request_id、tenant_id、customer_send_execution_final_review_overview_confirmation_preflight_id、decision、request_status、requested_by、decision_reason、risk_acknowledged、audit_lock、execution_lock、send_lock、failure_reasons、risk_items、manual_actions_required、sendable_now、deliverable_now、executable_now、created_at。
+- decision 只表达门禁语义：request_customer_send_execution_final_review_overview_confirmation_authorization、return_customer_send_execution_final_review_overview_confirmation_preflight、block_customer_send_execution_final_review_overview_confirmation_preflight、cancel_customer_send_execution_final_review_overview_confirmation_preflight。
+- request_status 只表达申请占位/授权前门禁状态：pending_customer_send_execution_final_review_overview_confirmation_authorization、returned_before_customer_send_execution_final_review_overview_confirmation_authorization、blocked_before_customer_send_execution_final_review_overview_confirmation_authorization、cancelled_before_customer_send_execution_final_review_overview_confirmation_authorization。
+- 仅基于当前租户可见的 Phase 2.54 preflight 记录 gate-only 申请、退回、阻断或取消决策，不写回 Phase 2.54，不补写缺失证据。
+- 只有 preflight_status=ready_for_future_customer_send_execution_final_review_overview_confirmation_preflight、failure_reasons 为空、risk_items 为空、manual_actions_required 为空、风险已确认、audit lock / execution lock / send lock 存在且 checks 全部满足的 Phase 2.54 preflight，才允许创建 pending_customer_send_execution_final_review_overview_confirmation_authorization。
+- Phase 2.54 waiting / incomplete / blocked / risk 状态不能进入授权，只能记录 return / block / cancel 类 gate 决策。
+- 风险未确认、audit lock / execution lock / send lock 缺失、failure_reasons / risk_items / manual_actions_required 存在，或上游 checks 不满足时，必须阻断 pending 申请。
+- 工作台展示客户发送执行最终复核总览确认链路申请占位 / 人工授权闸门，包含 request status、来源 Phase 2.54 preflight、decision、decision reason、risk acknowledgement、failure reasons、manual actions required、risk items、audit/execution/send lock、退回/阻断/取消原因、不可发送/不可投递/不可执行说明。
+- created_at 仅表示 gate 记录创建时间，不代表真实发送、投递、排队、开始、完成或执行时间。
+- 所有输出必须保持 sendable_now=false、deliverable_now=false、executable_now=false。
+不做：
+- 不做真实发送、真实投递、真实交付、真实下载、真实平台同步、真实文件生成、真实任务队列或真实外部网络调用。
+- 不生成真实 message、job、task、queue、platform request、附件、下载链接、文件路径、外部请求 ID 或客户可访问链接。
+- 不提供发送、下载、交付、同步、export、queue、worker、job id、平台请求、附件链接、真实授权决策或执行按钮/API/执行逻辑。
+- 不创建真实执行申请、真实授权决策、真实发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态。
+- 不写回 Phase 2.54，不补写或修复缺失证据。
+- 不接真实模型、向量库、外部 Hooks、平台发送、真实数据库或真实导出服务。
+- 不开始 Phase 2.56。
+
+### Phase 2.20-2.55 冻结说明
+Phase 2.20-2.55 的导出、交付、发送前复核、多层授权、证据包、预检和申请占位链路冻结为后续备用安全链路。
+当前不再开启 Phase 2.56，Phase 3 不主动依赖、扩展或修改这些冻结模块。
+
+## Phase 3：AI 回复建议
+目标：AI 只做建议，不自动发送。
+要做：
+- 模型适配层 ModelProvider。
+- 商家基础变量配置。
+- AI 生成候选回复。
+- 人工编辑后发送。
+- 记录采纳、修改、拒绝。
+验收：
+- AI 能生成客服回复建议。
+- 人工可修改并发送。
+- AI 建议和最终发送内容可追踪。
+
+### Phase 3.1：AI 回复建议主线基线与 Mock ModelProvider 边界
+目标：正式启动 Phase 3，但只做最小 AI 回复建议主线基线。基于现有 mock AI suggestion 能力，整理清晰的 ModelProvider 边界，仍使用 deterministic local mock provider。
+要做：
+- 新增或明确 `ModelProvider` 本地边界，只包含 deterministic mock provider contract 和 provider metadata。
+- AI 建议主线保持为：客户消息 -> 上下文/知识 -> Mock ModelProvider 候选回复 -> `reply_drafts` -> 人工审核。
+- 继续保留 tenant isolation、知识上下文来源、usage/audit、provider metadata 和 prompt context。
+- AI 建议写入 `reply_drafts`，保持 `approval_status=pending_approval`、`platform_delivery_status=not_sent`、`requires_human_review=true`、`automatic_send_allowed=false`。
+- 工作台只展示 Phase 3 AI 建议、provider=mock deterministic、人工审核中、未发送等元数据。
+不做：
+- 不做真实 Doubao/OpenAI/API/network 调用。
+- 不做自动发送、真实平台发送、真实投递、真实导出、真实执行、文件写出、队列或外部网络。
+- 不做训练、向量库、真实 Hooks、平台副作用或自动回复。
+- 不启动或实现 Phase 3.2。
+验收：
+- Mock ModelProvider 是本地 deterministic，无网络、无真实模型调用。
+- AI suggestion 通过 ModelProvider 边界生成候选回复并写入 `reply_drafts`。
+- 生成结果 tenant-scoped，跨商家不可读/不可写。
+- 缺少 `reply_drafts` 或 `knowledge_items` 权限会被拒绝。
+- AI 建议不写 `messages`、`sent_replies`，不发送平台消息，不触发 Phase 2.20-2.55 冻结链路。
+- 本阶段末尾明确不开始 Phase 3.2。
+
+### Phase 3.2：商家基础变量配置与 AI 建议上下文注入
+目标：在 Phase 3.1 deterministic local Mock ModelProvider 基础上，补上 tenant-scoped 商家 AI 基础变量配置能力，并把变量注入 AI 回复建议上下文。
+要做：
+- 新增或明确 `tenant_configs` 中商家 AI 基础变量边界：店名、行业/品类、营业时间、地址、服务范围、默认语气、禁用承诺和注意事项。
+- 通过 authenticated tenant context 和 `tenant_configs:read/write` 权限提供最小读、写、读取 AI 上下文能力。
+- AI 建议主线改为：客户消息 -> 当前租户商家 AI 变量 -> 上下文/知识 -> Mock ModelProvider 候选回复 -> `reply_drafts` -> 人工审核。
+- Mock Provider 的 prompt context 必须包含当前租户商家变量、缺省字段和 do-not-invent 提示。
+- AI 建议继续写入 `reply_drafts`，保持 `approval_status=pending_approval`、`platform_delivery_status=not_sent`、`requires_human_review=true`、`automatic_send_allowed=false`。
+- 工作台展示商家变量配置摘要和 AI 建议上下文来源提示。
+不做：
+- 不接入豆包/OpenAI/任何真实模型 API，不发网络请求。
+- 不做训练、自主学习、向量数据库、真实 Hooks 或平台副作用。
+- 不自动回复、不真实发送、不写 `sent_replies`，不绕过人工审核。
+- 不实现微信/美团/大众点评/抖音真实渠道。
+- 不主动依赖、扩展或修改 Phase 2.20-2.55 冻结链路。
+- 不启动或实现 Phase 3.3。
+验收：
+- A 商家的变量不能影响 B 商家。
+- 变量配置支持读取、更新和缺省兜底。
+- AI 建议上下文确实包含商家变量，并传入 Mock ModelProvider。
+- 缺少变量时不编造敏感信息，仍生成需要人工审核且不发送的候选草稿。
+- 不触发真实发送、真实平台、副作用或冻结链路。
+
+### Phase 3.3：AI 候选回复生成与草稿候选边界
+目标：在 Phase 3.2 商家 AI 变量注入基础上，明确 deterministic local Mock ModelProvider 的结构化候选回复结果，并把候选边界可审计地写入 `reply_drafts`。
+要做：
+- AI 候选回复输入保持为：客户消息、会话上下文、知识上下文、商家 AI 基础变量、provider metadata、安全/人工审核约束。
+- Mock ModelProvider 返回结构化主候选：`candidate_id`、`reply_text`、`intent`、`strategy`、`confidence`、`reason`、`safety_notes`、`context_sources_used`。
+- `reply_drafts` 记录候选审计字段：`candidate_id`、`reply_text`、`candidate_intent`、`candidate_strategy`、`candidate_reason`、`candidate_result`、`safety_notes`、`context_sources_used`。
+- 候选草稿继续保持 `approval_status=pending_approval`、`platform_delivery_status=not_sent`、`requires_human_review=true`、`automatic_send_allowed=false`。
+- 工作台展示候选生成依据、策略/意图、置信度、安全提示和上下文来源。
+不做：
+- 不接入豆包/OpenAI/任何真实模型 API，不发网络请求。
+- 不做训练、自主学习、向量数据库、真实 Hooks 或平台副作用。
+- 不自动回复、不真实发送、不写 `messages` 或 `sent_replies`，不绕过人工审核。
+- 不实现微信/美团/大众点评/抖音真实渠道。
+- 不主动依赖、扩展或修改 Phase 2.20-2.55 冻结链路。
+- 不启动或实现 Phase 3.4。
+验收：
+- 候选回复结构化结果包含候选 id、文本、生成策略/理由、安全提示和上下文来源。
+- 候选回复继续保持租户隔离。
+- 缺少知识或商家变量时，候选回复不会编造敏感事实，并记录人工审核提示。
+- 候选回复写入草稿但不发送、不写 `messages` 或 `sent_replies`。
+- Mock ModelProvider 仍无网络、无真实模型、无训练、无向量库、无 Hooks、无平台副作用。
+
+### Phase 3.4：AI 草稿人工编辑与 Mock 人工发送边界
+目标：在 Phase 3.3 结构化 AI 候选草稿基础上，补上人工选择/编辑/确认后的工作台内部 mock 人工发送闭环，但不触发任何真实平台发送。
+要做：
+- 仅允许当前租户可见的 `source=mock_ai_suggestion` 草稿进入人工确认。
+- 人工最终文本必须由人工确认后写入 tenant-scoped staff/manual `messages` 记录，且 `sent_by_ai=false`。
+- 在 AI draft 与 staff message 上记录 source draft/candidate、original AI text、human edited text、edited_by、decision、mock_sent timestamp 和 message id。
+- 工作台展示 AI 候选草稿、人工最终文本、是否修改、manual mock send 状态、来源 draft/candidate、安全提示和 not_sent 边界。
+- 保留 audit/usage 记录，所有读取和写入继续走 authenticated tenant context、RBAC 和 tenant_id 过滤。
+不做：
+- 不做 AI 自动发送。
+- 不真实平台发送，不调用企业微信/美团/大众点评/抖音接口。
+- 不创建队列、worker、外部任务、真实投递状态或 `sent_replies`。
+- 不接入豆包/OpenAI/任何真实模型 API，不发网络请求。
+- 不做训练、自主学习、向量数据库、真实 Hooks 或平台副作用。
+- 不主动依赖、扩展或修改 Phase 2.20-2.55 冻结链路。
+- 不启动或实现 Phase 3.5。
+验收：
+- 人工编辑 AI 草稿后生成 mock staff/manual message，消息 tenant-scoped 且 `sent_by_ai=false`。
+- 未人工确认时 AI 草稿不写 `messages` / `sent_replies`。
+- 人工编辑文本与原 AI 候选文本的关联和审计字段完整。
+- 跨租户不能编辑/发送别的商家的 AI 草稿。
+- 缺少权限时阻止人工编辑/发送。
+- mock 发送不触发真实平台、网络、队列、`sent_replies` 或冻结链路。
+- UI/read model 能展示人工编辑和 mock 发送状态。
+
+### Phase 3.5：AI 回复采纳修改拒绝记录与反馈追踪边界
+目标：基于 Phase 3.3 结构化 AI 候选草稿与 Phase 3.4 人工编辑/mock staff message 边界，完成人工对 AI 回复的采纳、修改、拒绝、要求重写记录，并形成后续分析可用但不生效的反馈追踪 read model。
+要做：
+- 复用 `review_decisions` 作为 tenant-scoped 反馈记录模块，支持 `accept`、`edit`、`reject`、`request_rewrite`。
+- 每条反馈记录关联 `draft_id`、`candidate_id`、`original_ai_text`、人工最终文本或拒绝/重写原因、operator/user、`created_at`，并可选关联 Phase 3.4 `mock_manual_message_id`。
+- accept/edit 可以记录被采用的人工文本，但不能静默触发自动发送；如果已有 Phase 3.4 mock staff message，只做关联展示。
+- reject/request_rewrite 只记录原因和审计信息，不能生成新 AI 回复、不能训练、不能修改知识库或商家配置。
+- 工作台 read model 展示反馈状态、动作原因、原 AI 文本、人工最终文本、差异摘要和 mock staff message 关联。
+- 所有读写继续走 authenticated tenant context、RBAC 和 tenant_id 过滤。
+不做：
+- 不做 AI 自动发送，不真实平台发送，不调用企业微信/美团/大众点评/抖音接口。
+- 不创建队列、worker、外部任务、真实投递状态或 `sent_replies`。
+- 不接入豆包/OpenAI/任何真实模型 API，不发网络请求。
+- 不做训练、自主学习、向量数据库、真实 Hooks 或平台副作用。
+- 不修改知识库、话术样本、规则、商家配置或模型设置，不让反馈立即生效。
+- 不主动依赖、扩展或修改 Phase 2.20-2.55 冻结链路。
+- 不启动或实现 Phase 3.6 或 Phase 4。
+验收：
+- accept/edit/reject/request_rewrite 都能记录为 tenant-scoped feedback/review decision。
+- edit 保留 original AI text 与 human final text 的关系。
+- reject/request_rewrite 只记录原因，不生成消息、不发送、不训练、不改知识库或商家配置。
+- 反馈记录与 Phase 3.4 mock staff message 可关联展示，但不触发真实发送。
+- 跨租户不能记录或读取别的商家的反馈。
+- 缺少权限时阻止记录/读取反馈。
+- UI/read model 能展示采纳、修改、拒绝、要求重写状态。
+- 模块无真实模型、网络、训练、向量库、Hooks、平台副作用、冻结链路副作用。
+
+### Phase 3 收口审计：AI 回复建议范围验收与进入 Phase 4 准备
+结论：Phase 3 收口在 AI 只做建议、不自动发送边界内完成，等待主对话审核后再决定是否进入 Phase 4.1。
+冻结说明：
+- 不创建 Phase 3.6。
+- 不在本阶段启动或实现 Phase 4。
+- Phase 3.1-3.5 的 AI suggestion、商家变量注入、结构化候选、人工 mock staff message、反馈追踪都必须保持 tenant-scoped、RBAC 和 audit 边界。
+- AI suggestion 本身仍只写 `reply_drafts`，不写 `messages` 或 `sent_replies`，不触发真实平台。
+- Phase 3.4 只有人工确认后才写内部 staff/manual mock message，且不是平台送达。
+- Phase 3.5 反馈只做记录和后续分析输入，不训练、不学习生效、不改知识库、商家配置、话术或规则。
+- Phase 2.20-2.55 冻结链路继续冻结，不主动扩展或依赖。
+Phase 4.1 保守起点建议：
+- 仅梳理 tenant-scoped 知识库与商家变量的读取、编辑、展示依据边界。
+- 不接真实 Doubao/OpenAI/API，不做网络、向量库、训练、Hooks、队列、worker 或真实平台发送。
+
+### Phase 4.1：知识库与商家变量读取编辑展示边界
+目标：进入 Phase 4 的最小保守起点，只落地 tenant-scoped 知识库和商家变量作为 AI 可用依据的读取、编辑、展示边界。
+已做：
+- 复用 `domain/knowledge`、`domain/tenantConfig`、Mock retrieval、Mock ModelProvider 和工作台 read model。
+- 知识库条目支持 FAQ、服务项目、地址营业时间、价格说明、优惠活动、售后政策等最小分类边界。
+- `knowledge_items` 保留 title/content/tags/enabled 兼容，同时补充 category/type/source_title/status/updated_by_user_id/updated_at。
+- 提供 tenant-scoped 知识库读取、创建、编辑能力，均走 authenticated context、RBAC 和 tenant_id 过滤。
+- 新增 AI 可用依据 read model，合并展示当前租户 active 知识库条目和商家变量摘要。
+- 商家变量仍来自 Phase 3.2 `tenant_configs` 边界；变量只提供上下文，不覆盖知识事实规则。
+- AI suggestion 继续使用 deterministic local Mock ModelProvider 和 mock retrieval，只扩展 context_sources/category/source_title/status 展示。
+- 工作台展示知识库条目分类、来源、状态、商家变量摘要、候选引用依据和缺少依据时的人工补充/不编造提示。
+不做：
+- 不接真实 Doubao/OpenAI/API，不发网络请求。
+- 不做向量数据库、embedding、RAG 服务、训练、自主学习、真实 Hooks、队列、worker、文件导入/OCR 或外部数据库。
+- 不自动回复、不真实平台发送、不写真实 `sent_replies` 或 delivered 状态。
+- 不让反馈记录自动修改知识库、商家配置、话术或规则。
+- 不主动依赖、扩展或修改 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 4.2 或 Phase 5。
+验收：
+- 知识库读取、创建、编辑均 tenant-scoped，跨租户不可读/不可写。
+- 缺少知识库或商家配置权限时阻止读取/编辑。
+- read model/UI 数据能展示知识分类、来源字段、商家变量摘要和 AI 候选引用的 context_sources。
+- 无知识依据时不编造事实，保留人工审核/人工补充提示。
+- 商家变量和知识库依据同时存在时，变量不覆盖事实规则。
+- 模块无真实模型、网络、向量库、训练、Hooks、队列、平台发送或冻结链路副作用。
+
+### Phase 4.2：FAQ 知识条目问答结构与命中依据展示
+目标：在 Phase 4.1 通用知识库边界上，只细化 FAQ 知识条目的最小问答结构和命中依据展示。
+已做：
+- 复用 `domain/knowledge`、`knowledge_items`、`context_sources`、Mock retrieval、Mock ModelProvider 和工作台 read model，不另建知识库系统。
+- `category/type=faq` 的知识条目支持 `question`、`answer`、`aliases`、`keywords`、`source_title`、`status`、`updated_by_user_id`、`updated_at`，并保留旧 `title/content/tags` 字段兼容。
+- FAQ 创建、编辑、读取继续 tenant-scoped，走 authenticated context、RBAC 和 audit。
+- deterministic local mock retrieval 会匹配 FAQ question、aliases、keywords、answer、content，并把 `knowledge_category=faq`、`matched_question`、`matched_answer`、`match_reason`、`source_title`、`status` 写入 `context_sources`。
+- AI suggestion / draft / workbench 展示 FAQ 命中问题、答案摘要、命中原因、来源标题、状态，以及缺少 FAQ 依据时的人工补充和“不编造”提示。
+不做：
+- 不接真实 Doubao/OpenAI/API，不发网络请求。
+- 不做向量数据库、embedding、RAG 服务、训练、自主学习、真实 Hooks、队列、worker、文件导入/OCR、富文本或外部数据库。
+- 不自动回复、不真实平台发送、不写真实 `sent_replies` 或 delivered 状态。
+- 不让反馈记录自动修改 FAQ、知识库、商家配置、话术或规则。
+- 不实现服务项目、地址营业时间、价格、优惠、售后政策的完整专项能力。
+- 不主动依赖、扩展或修改 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 4.3 或 Phase 5。
+验收：
+- FAQ 创建、编辑、读取均 tenant-scoped，跨租户不可读/不可写。
+- 缺少知识库权限时阻止 FAQ 读取/编辑。
+- FAQ question/answer/aliases/source/status 能在 read model、AI draft 或 UI 数据中展示。
+- deterministic mock retrieval 能把 FAQ 命中写入 `context_sources`，并带 matched question/answer/reason/source。
+- 无 FAQ 依据时不编造事实，并保留人工补充/人工审核提示。
+- 模块无真实模型、网络、向量库、训练、Hooks、队列、平台发送或冻结链路副作用。
+
+### Phase 4.3：服务项目知识条目结构与命中依据展示
+目标：在 Phase 4.1 通用知识库边界和 Phase 4.2 FAQ 结构基础上，只细化“服务项目”这一类知识条目的最小结构和命中依据展示。
+已做：
+- 复用 `domain/knowledge`、`knowledge_items`、`context_sources`、Mock retrieval、Mock ModelProvider 和工作台 read model，不另建知识库系统。
+- `category/type=service_item` 的知识条目支持 `service_name`、`service_aliases`、`keywords`、`service_description`、`applicable_scope`、可选 `duration_or_process`、`source_title`、`status`、`updated_by_user_id`、`updated_at`，并保留旧 `title/content/tags` 字段兼容。
+- 服务项目创建、编辑、读取继续 tenant-scoped，走 authenticated context、RBAC 和 audit。
+- deterministic local mock retrieval 会匹配 service_name、service_aliases、keywords、service_description、applicable_scope、duration_or_process、content，并把 `knowledge_category=service_item`、`matched_service_name`、`matched_service_description`、`matched_scope`、`match_reason`、`source_title`、`status` 写入 `context_sources`。
+- AI suggestion / draft / workbench 展示服务名称、说明摘要、适用范围、命中原因、来源标题、状态，以及缺少服务项目依据时的人工补充和“不编造服务细节”提示。
+不做：
+- 不接真实 Doubao/OpenAI/API，不发网络请求。
+- 不做向量数据库、embedding、RAG 服务、训练、自主学习、真实 Hooks、队列、worker、文件导入/OCR、富文本或外部数据库。
+- 不自动回复、不真实平台发送、不写真实 `sent_replies` 或 delivered 状态。
+- 不让反馈记录自动修改服务项目、知识库、商家配置、话术或规则。
+- 不实现地址营业时间、价格、优惠、售后政策的完整专项能力。
+- 不主动依赖、扩展或修改 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 4.4 或 Phase 5。
+验收：
+- 服务项目创建、编辑、读取均 tenant-scoped，跨租户不可读/不可写。
+- 缺少知识库权限时阻止服务项目读取/编辑。
+- service_name/service_aliases/service_description/applicable_scope/source/status 能在 read model、AI draft 或 UI 数据中展示。
+- deterministic mock retrieval 能把服务项目命中写入 `context_sources`，并带 matched service name/description/scope/reason/source。
+- 无服务项目依据时不编造服务细节，并保留人工补充/人工审核提示。
+- 模块无真实模型、网络、向量库、训练、Hooks、队列、平台发送或冻结链路副作用。
+
+### Phase 4.4：地址营业时间知识条目结构与命中依据展示
+目标：在 Phase 4.1 通用知识库边界、Phase 4.2 FAQ 结构和 Phase 4.3 服务项目结构基础上，只细化“地址和营业时间”这一类知识条目的最小结构和命中依据展示。
+已做：
+- 复用 `domain/knowledge`、`knowledge_items`、`context_sources`、Mock retrieval、Mock ModelProvider 和工作台 read model，不另建知识库系统。
+- `category/type=location_hours` 的知识条目支持 `location_name`、`address`、`business_hours`、`address_aliases`、`keywords`、可选 `holiday_hours_note`、`exception_note`、`contact_hint`、`source_title`、`status`、`updated_by_user_id`、`updated_at`，并保留旧 `title/content/tags` 字段兼容。
+- 地址营业时间创建、编辑、读取继续 tenant-scoped，走 authenticated context、RBAC 和 audit。
+- deterministic local mock retrieval 会匹配 location_name、address、business_hours、address_aliases、keywords、holiday_hours_note、exception_note、contact_hint、content，以及中文地址/门店位置/营业时间/几点开关门意图，并把 `knowledge_category=location_hours`、`matched_location_name`、`matched_address`、`matched_business_hours`、`match_reason`、`source_title`、`status` 写入 `context_sources`。
+- AI suggestion / draft / workbench 展示地址、营业时间、命中原因、来源标题、状态，以及缺少地址营业时间依据时的人工补充和“不编造地址/营业时间”提示。
+不做：
+- 不接真实 Doubao/OpenAI/API，不发网络请求。
+- 不做向量数据库、embedding、RAG 服务、训练、自主学习、真实 Hooks、队列、worker、文件导入/OCR、富文本或外部数据库。
+- 不自动回复、不真实平台发送、不写真实 `sent_replies` 或 delivered 状态。
+- 不让反馈记录自动修改地址营业时间、知识库、商家配置、话术或规则。
+- 不实现价格说明、优惠活动、售后政策的完整专项能力。
+- 不主动依赖、扩展或修改 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 4.5 或 Phase 5。
+验收：
+- 地址营业时间创建、编辑、读取均 tenant-scoped，跨租户不可读/不可写。
+- 缺少知识库权限时阻止地址营业时间读取/编辑。
+- location_name/address/business_hours/address_aliases/source/status 能在 read model、AI draft 或 UI 数据中展示。
+- deterministic mock retrieval 能把地址营业时间命中写入 `context_sources`，并带 matched location/address/business hours/reason/source。
+- 无地址营业时间依据时不编造地址或营业时间，并保留人工补充/人工审核提示。
+- 模块无真实模型、网络、向量库、训练、Hooks、队列、平台发送或冻结链路副作用。
+
+### Phase 4.5：价格说明知识条目结构与命中依据展示
+目标：在 Phase 4.1 通用知识库边界、Phase 4.2 FAQ、Phase 4.3 服务项目和 Phase 4.4 地址营业时间结构基础上，只细化“价格说明”这一类知识条目的最小结构和命中依据展示。
+已做：
+- 复用 `domain/knowledge`、`knowledge_items`、`context_sources`、Mock retrieval、Mock ModelProvider 和工作台 read model，不另建知识库系统。
+- `category/type=pricing` 的知识条目支持 `price_item_name`、`price_aliases`、`price_amount_text`、`price_scope`、可选 `included_items`、`excluded_items`、`price_note`、`keywords`、`source_title`、`status`、`updated_by_user_id`、`updated_at`，并保留旧 `title/content/tags` 字段兼容。
+- 价格说明创建、编辑、读取继续 tenant-scoped，走 authenticated context、RBAC 和 audit。
+- deterministic local mock retrieval 会匹配 price_item_name、price_aliases、keywords、price_amount_text、price_scope、included_items、excluded_items、price_note、content，以及价格/多少钱/收费/费用/套餐价等价格咨询意图，并把 `knowledge_category=pricing`、`matched_price_item_name`、`matched_price_amount_text`、`matched_price_scope`、`match_reason`、`source_title`、`status` 写入 `context_sources`。
+- AI suggestion / draft / workbench 展示价格项目、价格说明文本、适用范围、命中原因、来源标题、状态，以及缺少价格依据时的人工补充和“不编造价格/不承诺优惠”提示。
+不做：
+- 不接真实 Doubao/OpenAI/API，不发网络请求。
+- 不做向量数据库、embedding、RAG 服务、训练、自主学习、真实 Hooks、队列、worker、文件导入/OCR、富文本或外部数据库。
+- 不自动回复、不真实平台发送、不写真实 `sent_replies` 或 delivered 状态。
+- 不让反馈记录自动修改价格说明、知识库、商家配置、话术或规则。
+- 不实现优惠活动、售后政策的完整专项能力。
+- 不做真实支付、收款、订单、优惠券、核销、报价计算、动态定价、库存、会员价、平台价格同步或价格自动生效。
+- 不主动依赖、扩展或修改 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 4.6 或 Phase 5。
+验收：
+- 价格说明创建、编辑、读取均 tenant-scoped，跨租户不可读/不可写。
+- 缺少知识库权限时阻止价格说明读取/编辑。
+- price_item_name/price_aliases/price_amount_text/price_scope/source/status 能在 read model、AI draft 或 UI 数据中展示。
+- deterministic mock retrieval 能把价格说明命中写入 `context_sources`，并带 matched price item name/amount/scope/reason/source。
+- 无价格依据时不编造价格、不承诺优惠，并保留人工补充/人工审核提示。
+- 模块无真实模型、网络、向量库、训练、Hooks、队列、平台发送、价格计算、支付或冻结链路副作用。
+
+### Phase 4.6：优惠活动知识条目结构与命中依据展示
+目标：在 Phase 4.1 通用知识库边界、Phase 4.2 FAQ、Phase 4.3 服务项目、Phase 4.4 地址营业时间和 Phase 4.5 价格说明结构基础上，只细化“优惠活动”这一类知识条目的最小结构和命中依据展示。
+已做：
+- 复用 `domain/knowledge`、`knowledge_items`、`context_sources`、Mock retrieval、Mock ModelProvider 和工作台 read model，不另建知识库系统。
+- `category/type=promotion` 的知识条目支持 `promotion_name`、`promotion_aliases`、`promotion_summary`、`promotion_terms`、`validity_text`、`applicable_scope`、可选 `promotion_note`、`keywords`、`source_title`、`status`、`updated_by_user_id`、`updated_at`，并保留旧 `title/content/tags` 字段兼容。
+- 优惠活动创建、编辑、读取继续 tenant-scoped，走 authenticated context、RBAC 和 audit。
+- deterministic local mock retrieval 会匹配 promotion_name、promotion_aliases、keywords、promotion_summary、promotion_terms、validity_text、applicable_scope、promotion_note、content，以及优惠/活动/折扣/券/coupon/deal/offer 等优惠咨询意图，并把 `knowledge_category=promotion`、`matched_promotion_name`、`matched_promotion_summary`、`matched_promotion_terms`、`matched_validity_text`、`match_reason`、`source_title`、`status` 写入 `context_sources`。
+- AI suggestion / draft / workbench 展示活动名称、优惠说明、适用范围/条件、有效期说明、命中原因、来源标题、状态，以及缺少优惠依据时的人工补充和“不编造优惠/不承诺活动”提示。
+不做：
+- 不接真实 Doubao/OpenAI/API，不发网络请求。
+- 不做向量数据库、embedding、RAG 服务、训练、自主学习、真实 Hooks、队列、worker、文件导入/OCR、富文本或外部数据库。
+- 不自动回复、不真实平台发送、不写真实 `sent_replies` 或 delivered 状态。
+- 不让反馈记录自动修改优惠活动、知识库、商家配置、话术或规则。
+- 不实现售后政策的完整专项能力。
+- 不做真实优惠券、核销码、订单、支付、收款、库存、会员价、动态价格、活动发布、平台活动同步、平台优惠同步或优惠自动生效。
+- 不主动依赖、扩展或修改 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 4.7 或 Phase 5。
+验收：
+- 优惠活动创建、编辑、读取均 tenant-scoped，跨租户不可读/不可写。
+- 缺少知识库权限时阻止优惠活动读取/编辑。
+- promotion_name/promotion_aliases/promotion_summary/promotion_terms/validity_text/applicable_scope/source/status 能在 read model、AI draft 或 UI 数据中展示。
+- deterministic mock retrieval 能把优惠活动命中写入 `context_sources`，并带 matched promotion name/summary/terms/validity/reason/source。
+- 无优惠依据时不编造优惠、不承诺活动，并保留人工补充/人工审核提示。
+- 模块无真实模型、网络、向量库、训练、Hooks、队列、平台发送、优惠券、核销、折扣计算、订单支付或冻结链路副作用。
+
+### Phase 4.7：售后政策知识条目结构与命中依据展示
+目标：在 Phase 4.1 通用知识库边界、Phase 4.2 FAQ、Phase 4.3 服务项目、Phase 4.4 地址营业时间、Phase 4.5 价格说明和 Phase 4.6 优惠活动结构基础上，只细化“售后政策”这一类知识条目的最小结构和命中依据展示。
+已做：
+- 复用 `domain/knowledge`、`knowledge_items`、`context_sources`、Mock retrieval、Mock ModelProvider 和工作台 read model，不另建知识库系统。
+- `category/type=after_sales_policy` 的知识条目支持 `after_sales_policy_name`、`after_sales_aliases`、`policy_summary`、`policy_scope`、`required_materials`、`time_limit_text`、`handling_process`、`contact_hint`、可选 `policy_note`、`keywords`、`source_title`、`status`、`updated_by_user_id`、`updated_at`，并保留旧 `title/content/tags` 字段兼容。
+- 售后政策创建、编辑、读取继续 tenant-scoped，走 authenticated context、RBAC 和 audit。
+- deterministic local mock retrieval 会匹配 after_sales_policy_name、after_sales_aliases、keywords、policy_summary、policy_scope、required_materials、time_limit_text、handling_process、contact_hint、policy_note、content，以及售后、退款、退换、退货、换货、投诉、保修、维修、赔付、怎么处理、refund、return、exchange、repair、complaint、compensation 等售后咨询意图，并把 `knowledge_category=after_sales_policy`、`matched_policy_name`、`matched_policy_summary`、`matched_policy_scope`、`matched_required_materials`、`matched_handling_process`、`match_reason`、`source_title`、`status` 写入 `context_sources`。
+- AI suggestion / draft / workbench 展示政策名称、政策摘要、适用范围、所需材料、处理流程、时限说明、命中原因、来源标题、状态，以及缺少售后依据时的人工补充和“不编造售后政策/不承诺退款换货赔付”提示。
+- Mock ModelProvider 继续只生成建议草稿，售后政策命中时只作为商家配置说明依据；缺少售后政策依据时保留人工补充提示和禁止承诺退款、退货、换货、赔付、责任判定或平台处理的安全提示。
+不做：
+- 不接真实 Doubao/OpenAI/API，不发网络请求。
+- 不做向量数据库、embedding、RAG 服务、训练、自主学习、真实 Hooks、队列、worker、文件导入/OCR、富文本或外部数据库。
+- 不自动回复、不真实平台发送、不写真实 `sent_replies` 或 delivered 状态。
+- 不让反馈记录自动修改售后政策、知识库、商家配置、话术或规则。
+- 不创建真实售后工单、退款、退货、换货、赔付、投诉处理、平台售后同步、平台售后申请、责任判定、自动审核或客服自动发送。
+- 不主动依赖、扩展或修改 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 4.8 或 Phase 5。
+验收：
+- 售后政策创建、编辑、读取均 tenant-scoped，跨租户不可读/不可写。
+- 缺少知识库权限时阻止售后政策读取/编辑。
+- after_sales_policy_name/after_sales_aliases/policy_summary/policy_scope/required_materials/time_limit_text/handling_process/source/status 能在 read model、AI draft 或 UI 数据中展示。
+- deterministic mock retrieval 能把售后政策命中写入 `context_sources`，并带 matched policy name/summary/scope/materials/process/reason/source。
+- 无售后政策依据时不编造售后政策、不承诺退款换货赔付、不自动判断责任，并保留人工补充/人工审核提示。
+- 模块无真实模型、网络、向量库、训练、Hooks、队列、平台发送、售后工单、退款退货换货赔付、责任判定或冻结链路副作用。
+
+## Phase 4：知识库与商家变量
+目标：让 AI 有依据地回复。
+要做：
+- FAQ。
+- 服务项目。
+- 地址和营业时间。
+- 价格说明。
+- 优惠活动。
+- 售后政策。
+- 知识库命中依据展示。
+验收：
+- AI 回复能展示引用依据。
+- 无知识依据时不编造。
+
+## Phase 5：Hooks 安全校验
+目标：AI 回复发送前必须过闸机。
+要做：
+- 事实校验。
+- 禁答规则校验。
+- 风险场景校验。
+- 自动回复权限校验。
+- 转人工原因记录。
+验收：
+- 退款、投诉、差评、金额争议不能自动发送。
+- Hooks 拦截原因在后台可见。
+
+### Phase 5.1：Hooks 安全校验基线与高风险拦截原因展示
+目标：进入 Phase 5 的最小保守起点，只落地本地同步 Mock 安全闸机和高风险转人工原因展示。
+已做：
+- 复用 `domain/replySafety`、`reply_drafts`、`hook_results`、context_sources、workbench read model、RBAC 和 audit，不另建 Hooks 服务。
+- Mock AI suggestion draft 创建后立即写入 tenant-scoped 本地 Mock Hooks 结果，保证进入任何发送边界前可读取安全校验状态。
+- 结果包含 safety_status、risk_level、requires_human_review、auto_send_allowed=false、automatic_send_allowed=false、block_reasons、risk_reasons、risk_categories、mock_checked_at、basis_context_source_ids 和 context/customer/conversation basis。
+- deterministic 识别退款、投诉、差评、金额争议/赔偿等高风险场景，并在 workbench 展示转人工提示和依据 context source ids。
+- 校验通过或低风险也保持不可自动发送，不写 sent_replies，不发送平台消息。
+不做：
+- 不接外部 Hooks 服务、真实回调、网络请求、队列、worker、后台任务。
+- 不做真实平台发送、自动回复开关、低风险白名单、delivered/sent 状态或 sent_replies。
+- 不接真实模型、豆包接口、向量数据库、embedding、真实 RAG、训练或自主学习。
+- 不修改 Phase 2.20-2.55 冻结导出/交付/发送前复核/授权/证据包/预检/申请占位链路。
+- 不让反馈记录或安全校验自动修改知识库、商家配置、话术样本、规则或模型设置。
+验收：
+- AI draft 创建后能看到本地 safety preflight 结果。
+- 退款、投诉、差评、金额争议/赔偿输出高风险 block/risk reasons 和 risk_categories。
+- workbench 展示安全状态、转人工提示、风险分类、阻断原因和 basis context source ids。
+- tenant isolation、RBAC、无发送副作用、跨租户不可见均有测试覆盖。
+
+### Phase 5.2：事实一致性校验与依据缺失/冲突拦截展示
+目标：在 Phase 5.1 本地 Mock 安全闸机基线上，只落地事实校验最小边界，避免无依据或明显冲突的 AI draft 看起来可发送。
+已做：
+- 继续复用 `domain/replySafety`、`reply_drafts`、`hook_results`、context_sources、workbench read model、RBAC 和 audit，不另建外部 Hooks 服务。
+- 本地 deterministic fact check 写入同一条 Mock Hooks 结果和 draft read model，字段包含 fact_check_status、fact_check_reasons、fact_risk_categories、unsupported_claims、conflicting_claims、missing_basis_reasons、fact_basis_context_source_ids、fact_checked_at/mock_fact_checked_at。
+- draft 提到价格但缺少 pricing context source、提到地址/营业时间但缺少 location_hours context source、提到优惠/活动但缺少 promotion context source、提到售后/退款/换货/赔付政策但缺少 after_sales_policy context source 时输出缺依据 block reason。
+- draft 中价格金额、营业时间或确定性优惠/售后承诺和已命中来源明显冲突时输出 fact_conflict reason，并继续转人工。
+- workbench 展示 fact check 状态、事实原因、缺依据/冲突 claims、依据 context source ids，并保持 `requires_human_review=true`。
+- fact check 通过或低风险时仍保持 `auto_send_allowed=false` 和 `automatic_send_allowed=false`，不写 sent_replies，不发送平台消息。
+不做：
+- 不启动 Phase 5.3、Phase 6 或 Phase 7。
+- 不实现禁答规则完整专项能力、自动回复权限、低风险白名单、真实平台发送、sent_replies、delivered/sent 状态、外部 Hooks 回调、网络请求、队列、worker 或后台任务。
+- 不接真实模型、豆包接口、向量数据库、embedding、真实 RAG、训练或自主学习。
+- 不修改或延展 Phase 2.20-2.55 冻结导出/交付/发送前复核/多层授权/证据包/预检/申请占位链路。
+- 不让反馈记录或事实校验自动修改知识库、商家配置、话术样本、规则或模型设置。
+验收：
+- 缺少价格、地址营业时间、优惠、售后依据均输出 fact check block reason。
+- 明显事实冲突输出 conflict reason，并要求人工确认。
+- hook_results、draft safety read model 和 workbench 均可见事实校验结果。
+- tenant isolation、RBAC、无发送副作用、跨租户不可见、通过也不可自动发送均有测试覆盖。
+
+### Phase 5.3：商家禁答规则校验与拦截原因展示
+目标：在 Phase 5.1 本地 Mock 安全闸机和 Phase 5.2 事实一致性校验基础上，只落地商家禁答/禁承诺规则的最小本地 deterministic 校验，让商家明确禁止的话 AI draft 不能看起来可发送。
+已做：
+- 继续复用 `domain/replySafety`、`reply_drafts`、`hook_results`、context_sources、workbench read model、RBAC 和 audit，不另建外部 Hooks 服务。
+- 本地 deterministic prohibited rule check 读取当前租户 `tenant_configs.forbidden_promises` 和 `attention_notes`，缺少 `tenant_configs:read` 时阻止预检，不跨租户读取规则。
+- 禁答规则结果写入同一条 Mock Hooks 结果和 draft read model，字段包含 prohibited_rule_status、prohibited_rule_reasons、matched_prohibited_rules、matched_rule_ids、prohibited_rule_categories、prohibited_rule_checked_at/mock_prohibited_rule_checked_at。
+- 至少覆盖已配置规则下的未授权退款/赔付/退换承诺、账号密码验证码等敏感凭证、平台外交易/私下转账/绕开平台、法律/医疗/金融等专业建议或承诺。
+- workbench 展示 prohibited rule 状态、命中规则 ids、规则分类、拦截原因和转人工提示，并保留 Phase 5.2 fact check 字段不被覆盖。
+- 禁答规则命中、未命中或低风险时均保持 `auto_send_allowed=false` 和 `automatic_send_allowed=false`，不写 sent_replies，不发送平台消息。
+不做：
+- 不启动 Phase 5.4、Phase 6 或 Phase 7。
+- 不实现风险场景完整专项能力、自动回复权限、低风险白名单、真实平台发送、sent_replies、delivered/sent 状态、外部 Hooks 回调、网络请求、队列、worker 或后台任务。
+- 不接真实模型、豆包接口、向量数据库、embedding、真实 RAG、训练或自主学习。
+- 不修改或延展 Phase 2.20-2.55 冻结导出/交付/发送前复核/多层授权/证据包/预检/申请占位链路。
+- 不让反馈记录或禁答规则校验自动修改知识库、商家配置、话术样本、规则或模型设置。
+验收：
+- 四类商家禁答/禁承诺规则可由当前租户配置命中并输出 prohibited rule block reason。
+- hook_results、draft safety read model 和 workbench 均可见禁答规则结果，且 fact check 结果继续存在。
+- tenant isolation、RBAC、无发送副作用、跨租户不可见、未命中也不可自动发送均有测试覆盖。
+
+### Phase 5.4：风险场景分级校验与转人工提示展示
+目标：在 Phase 5.1 本地 Mock 安全闸机、Phase 5.2 事实一致性校验和 Phase 5.3 商家禁答规则基础上，只落地本地 deterministic 风险场景分类、分级和 workbench 转人工提示展示。
+已做：
+- 继续复用 `domain/replySafety`、`reply_drafts`、`hook_results`、context_sources、workbench read model、RBAC 和 audit，不另建外部 Hooks 服务。
+- 风险场景校验读取最新客户消息、AI/manual draft、conversation context 和 customer tags，不调用真实模型、不联网、不写商家配置或知识库。
+- 风险场景结果写入同一条 Mock Hooks 结果和 draft read model，字段包含 risk_scene_status、risk_scene_level、risk_scene_reasons、matched_risk_scenes、risk_scene_categories、risk_scene_basis、risk_scene_checked_at/mock_risk_scene_checked_at。
+- 覆盖退款/退货/换货/赔付，投诉/差评/威胁曝光，金额争议/价格争议，敏感凭证/账号安全，平台外交易，高客诉/情绪激烈或多次追问未解决，并输出等级和转人工原因。
+- workbench 展示风险场景状态、等级、命中场景、场景分类、转人工原因和人工确认提示，并保留 Phase 5.2 fact check 与 Phase 5.3 prohibited rule 字段不被覆盖。
+- 风险场景命中、未命中或低风险时均保持 `auto_send_allowed=false` 和 `automatic_send_allowed=false`，不写 sent_replies，不发送平台消息。
+不做：
+- 不启动 Phase 5.5、Phase 6 或 Phase 7。
+- 不实现自动回复权限、低风险白名单、真实平台发送、sent_replies、delivered/sent 状态、外部 Hooks 回调、网络请求、队列、worker 或后台任务。
+- 不接真实模型、豆包接口、向量数据库、embedding、真实 RAG、训练或自主学习。
+- 不修改或延展 Phase 2.20-2.55 冻结导出/交付/发送前复核/多层授权/证据包/预检/申请占位链路。
+- 不让反馈记录或风险场景校验自动修改知识库、商家配置、话术样本、规则或模型设置。
+验收：
+- 六类风险场景可本地 deterministic 命中并输出 risk_scene_status、risk_scene_level、risk_scene_categories、matched_risk_scenes 和转人工原因。
+- hook_results、draft safety read model 和 workbench 均可见风险场景结果，且 fact check 和 prohibited rule 结果继续存在。
+- tenant isolation、RBAC、无发送副作用、跨租户不可见、未命中也不可自动发送均有测试覆盖。
+
+### Phase 5.5：自动回复权限只读校验与不可自动发送保护
+目标：在 Phase 5.1-5.4 本地 Mock 安全闸机基础上，只落地自动回复权限的最小只读校验，展示未来自动回复前置权限状态和 Phase 7 前不可自动发送原因。
+已做：
+- 继续复用 `domain/replySafety`、`reply_drafts`、`hook_results`、context_sources、workbench read model、RBAC 和 audit，不新建外部 Hooks 服务。
+- 本地 deterministic 权限校验读取当前租户 `tenant_configs.auto_reply_enabled`、当前会话/客户人工优先和风险状态，以及现有 fact check、prohibited rule、risk scene 结果。
+- 权限结果写入同一条 Mock Hooks 结果和 draft read model，字段包含 auto_reply_permission_status、auto_reply_permission_reasons、auto_reply_permission_sources、auto_reply_policy_snapshot、manual_priority_required、permission_checked_at/mock_permission_checked_at。
+- 商家未开启/未配置自动回复、人工优先、风险场景、事实校验阻断、禁答规则阻断均输出 permission block。
+- 配置开启且安全检查低风险时，权限状态可以 pass，但 Phase 5.5 仍固定 `auto_send_allowed=false` 和 `automatic_send_allowed=false`，并输出 Phase 7 前不可自动发送原因。
+- workbench 展示权限状态、权限原因、来源快照、人工优先要求和不可自动发送保护，并保留 Phase 5.2 fact check、Phase 5.3 prohibited rule、Phase 5.4 risk scene 字段不被覆盖。
+不做：
+- 不启动 Phase 5.6、Phase 6 或 Phase 7。
+- 不实现低风险白名单、真实自动回复开关、真实平台发送、`sent_replies`、delivered/sent 状态、外部 Hooks 回调、网络请求、队列、worker 或后台任务。
+- 不接真实模型、豆包接口、向量数据库、embedding、真实 RAG、训练或自主学习。
+- 不修改或延展 Phase 2.20-2.55 冻结导出/交付/发送前复核/多层授权/证据包/预检/申请占位链路。
+- 不让反馈记录或自动回复权限校验自动修改知识库、商家配置、话术样本、规则或模型设置。
+验收：
+- 未开启/未配置自动回复输出 permission block。
+- 人工优先、高风险、事实冲突或禁答命中输出 permission block / manual_priority_required。
+- permission pass/低风险时仍不可自动发送、不写 `sent_replies`。
+- hook_results、draft safety read model 和 workbench 均可见权限校验结果，且 fact check、prohibited rule、risk scene 结果继续存在。
+- tenant isolation、RBAC、无发送副作用、跨租户不可见、配置开启也不可自动发送均有测试覆盖。
+
+### Phase 5.6：转人工原因汇总记录与审计展示
+目标：在 Phase 5.1-5.5 本地 Mock 安全闸机基础上，只落地“转人工原因记录”的最小边界，把 fact check、禁答规则、风险场景、自动回复权限等安全结果汇总成可读、可追溯、tenant-scoped 的只读审计展示。
+已做：
+- 继续复用 `domain/replySafety`、`reply_drafts`、`hook_results`、context_sources、workbench read model、RBAC 和 audit，不新建外部 Hooks 服务。
+- 在同一条 tenant-scoped Mock Hooks 结果和可见 draft read model 上新增 `handoff_required`、`handoff_reason_summary`、`handoff_reason_codes`、`handoff_reason_details`、`handoff_basis_context_source_ids`、`handoff_audit_snapshot`、`handoff_recorded_at`、`mock_handoff_recorded_at`。
+- 汇总来源覆盖 baseline safety block/risk reasons、Phase 5.2 fact check、Phase 5.3 prohibited rule、Phase 5.4 risk scene、Phase 5.5 auto-reply permission，并保留原始字段不被覆盖。
+- workbench / AI draft read model 展示统一转人工原因摘要、分来源明细、依据 context source ids 和审计快照，同时保留原始 safety、fact check、prohibited rule、risk scene、auto-reply permission 字段。
+- 低风险或无阻断原因时仍记录人工审核/不可自动发送边界，`auto_send_allowed=false` 和 `automatic_send_allowed=false` 固定不变，不写 `sent_replies`，不发送平台消息。
+- Phase 5 主清单已覆盖，等待主对话收口审计后再决定是否进入 Phase 6。
+不做：
+- 不创建真实客服工单、不分配客服、不排队、不通知真人、不发平台消息。
+- 不启动 Phase 6 或 Phase 7。
+- 不实现话术学习、拟人化、自主学习、训练、低风险白名单、真实自动回复开关、真实平台发送、`sent_replies`、delivered/sent 状态、外部 Hooks 回调、网络请求、队列、worker 或后台任务。
+- 不接真实模型、豆包接口、向量数据库、embedding、真实 RAG、训练或自主学习。
+- 不修改或延展 Phase 2.20-2.55 冻结导出/交付/发送前复核/多层授权/证据包/预检/申请占位链路。
+- 不让反馈记录或转人工原因汇总自动修改知识库、商家配置、话术样本、规则或模型设置。
+验收：
+- fact check、禁答规则、风险场景、自动回复权限和 baseline safety reasons 均能被汇总到 handoff reason record。
+- hook_results、draft safety read model 和 workbench 均可见转人工原因摘要、分来源明细、依据 context source ids 和审计快照。
+- 原始 fact check、prohibited rule、risk scene、auto-reply permission 字段继续存在，不被汇总字段覆盖。
+- tenant isolation、RBAC、无发送副作用、跨租户不可见、低风险也不可自动发送均有测试覆盖。
+
+### Phase 5 收口审计：Hooks 安全校验范围验收与进入 Phase 6 准备
+结论：建议进入 Phase 6 的保守起点，不需要暂停修复。
+审计结论：
+- Phase 5 主清单已覆盖：事实校验、禁答规则校验、风险场景校验、自动回复权限校验、转人工原因记录。
+- Phase 5 结果仍在本地 deterministic Mock Hooks、`hook_results`、`reply_drafts` 和 workbench read model 内流转，不调用外部 Hooks、网络、真实模型、队列或 worker。
+- `auto_send_allowed` / `automatic_send_allowed` 仍固定为 false；未写 `sent_replies`，未设置真实 delivered/sent 状态，未触发平台发送。
+- Phase 5.2 fact check、Phase 5.3 prohibited rules、Phase 5.4 risk scenes、Phase 5.5 auto-reply permission、Phase 5.6 handoff summary 可共存，汇总字段不覆盖原始字段。
+- tenant isolation、RBAC、audit、无发送副作用、跨租户不可见已有测试覆盖。
+- Phase 2.20-2.55 冻结链路保持只读/门禁/不可执行语义，本次收口不延展。
+Phase 6.1 建议名称：`Phase 6.1：话术样本只读库与商家语气配置边界`。
+Phase 6.1 边界：
+- 只做 tenant-scoped 话术样本与商家语气配置的读取/展示/编辑或只读边界。
+- 话术学习只能影响表达风格，不能覆盖事实、知识、禁答规则、风险场景、安全闸机或发送决策。
+- 不得训练，不自动学习生效，不改知识库/规则/安全闸机，不写向量库/embedding，不调用真实模型，不自动改配置，不创建自动发送能力。
+
+### Phase 6.1：话术样本只读库与商家语气配置边界
+已做：
+- 增加 tenant-scoped `speech_samples` 话术样本边界，字段包括样本文本、来源标签、适用场景、样本类型、语气标签、推荐短语、禁用短语、`style_only_not_fact`、状态、创建/更新信息。
+- 增加 tenant-scoped `merchant_tone_profiles` 商家语气配置边界，字段包括默认语气、人设备注、称呼习惯、表情策略、标点策略、推荐表达、禁用表达、`style_only_not_fact`、状态、创建/更新信息。
+- 增加 `domain/speechStyle`，提供受 RBAC 保护的读取、管理员基础创建/更新、语气配置 upsert 和 `readTenantStyleReferenceBoundary` 工作台 read model。
+- 工作台展示当前租户可参考的话术样本和语气配置，并明确它们只是未来 style reference，不是事实依据、训练输入、向量库内容、安全覆盖项或发送权限。
+- 测试覆盖租户隔离、员工只读/管理员写入、跨租户不可见、配置读取、不会覆盖知识/事实/安全拦截、不会触发训练/向量库/真实模型/网络/自动发送/`sent_replies`。
+不做：
+- 不实现训练、自主学习自动生效、向量数据库、embedding、真实模型调用、豆包/OpenAI/API 或网络请求。
+- 不改变 Phase 3 AI 回复建议主线，不把话术/语气配置注入现有 AI draft prompt，不改写生成结果。
+- 不绕过 Phase 4 知识依据，不把语气样本作为事实依据。
+- 不绕过 Phase 5 Hooks 安全校验，不弱化事实校验、禁答规则、风险场景、自动回复权限或转人工原因。
+- 不实现自动回复、真实平台发送、`sent_replies`、delivered/sent 状态、外部 Hooks、队列或 worker。
+- 不修改或延展 Phase 2.20-2.55 冻结导出/交付/发送前复核/多层授权/证据包/预检/申请占位链路。
+- 不启动 Phase 6.2 或 Phase 7。
+验收：
+- A/B 商家的话术样本和语气配置互不可见、互不影响。
+- 缺少写权限的员工只能读取，不能创建/更新话术样本或语气配置。
+- 话术样本和语气配置 read model 固定输出 `style_reference_only=true`、`fact_source_allowed=false`、`training_used=false`、`vector_store_used=false`、`real_model_network_called=false`、`automatic_send_allowed=false`、`sent_replies_written=false`。
+- Phase 3 AI draft 创建后仍不包含 `speech_samples` 或 `merchant_tone_profile` prompt 字段，仍需要人工审核且不可自动发送。
+- 工作台能看到当前租户的可参考话术和语气配置边界。
+
+### Phase 6.2：话术样本语气特征摘要与只读命中依据
+已做：
+- 在 `domain/speechStyle` 增加 deterministic/local 的 `style_feature_summary` read model，只读取当前租户可见的 `speech_samples` 和 `merchant_tone_profiles`。
+- 摘要覆盖样本数量/状态、常见称呼配置、常用句式开头、句长分布、语气标签统计、推荐表达统计、禁用表达提醒、适用场景覆盖、样本来源覆盖和样本类型覆盖。
+- 每个统计项携带 `evidence_refs`，标明来自哪个当前租户样本或语气配置字段，供商家人工检查命中依据。
+- 工作台展示 Phase 6.2 语气特征摘要和依据，并明确 `style_reference_only=true`、`fact_source_allowed=false`、`training_used=false`、`vector_store_used=false`、`real_model_network_called=false`、`automatic_send_allowed=false`、`sent_replies_written=false`。
+- 测试覆盖租户隔离、员工只读、摘要来源可追溯、缺少样本时安全空状态、不改变 Phase 3 AI draft、不覆盖 Phase 4 事实、不削弱 Phase 5 Hooks、不触发训练/向量/模型/网络/发送。
+不做：
+- 不实现训练、自主学习自动生效、embedding、向量数据库、真实模型调用、豆包/OpenAI/API 或网络请求。
+- 不把语气摘要注入现有 AI draft prompt，不改写 Phase 3 的 AI 回复建议结果。
+- 不把话术样本或摘要作为事实依据，不覆盖 Phase 4 知识库/FAQ/服务/地址/价格/优惠/售后依据。
+- 不绕过或削弱 Phase 5 Hooks 安全校验。
+- 不实现自动回复、真实平台发送、`sent_replies`、delivered/sent 状态、外部 Hooks、队列或 worker。
+- 不启动 Phase 6.3、Phase 7 或商业化/多平台能力。
+验收：
+- A/B 商家的摘要和 evidence_refs 互不可见、互不影响。
+- 员工可读取摘要但不能写入话术样本或语气配置。
+- 无样本/无配置时输出安全空摘要，不抛出跨边界副作用。
+- 摘要 read model 不进入 `prompt_context`，不影响知识依据、Hooks 结果或发送状态。
+
+### Phase 6.3：人工修改记录语气差异摘要与只读学习候选边界
+已做：
+- 增加 `domain/styleRevisionInsights`，提供 deterministic/local 的 `style_revision_insights` read model，只读取当前租户可见的 `review_decisions`。
+- 摘要覆盖人工常替换表达、人工最终采用的开头/结尾、拒绝或要求重写原因摘要、edit 前后长度/语气标签差异。
+- 增加只读 `style_learning_candidates`，候选类型包括 `style_sample_candidate` 和 `avoidance_note_candidate`，每个候选都带 `source_decision_ids`、`evidence_refs` 和 `status=needs_human_review`。
+- 工作台展示 Phase 6.3 摘要和候选，并明确 `style_reference_only=true`、`fact_source_allowed=false`、`training_used=false`、`vector_store_used=false`、`real_model_network_called=false`、`automatic_send_allowed=false`、`sent_replies_written=false`、`applied_to_speech_samples=false`。
+- 测试覆盖租户隔离、权限只读、只读 review_decisions、候选依据可追溯、空状态安全、不改变 Phase 3 AI draft、不覆盖 Phase 4 事实、不削弱 Phase 5 Hooks、不触发训练/向量/模型/网络/发送、不写 speech_samples/tone profiles/knowledge/rules。
+不做：
+- 不实现训练、自主学习自动生效、embedding、向量数据库、真实模型调用、豆包/OpenAI/API 或网络请求。
+- 不创建或推进 Phase 2 的 learning_proposals/apply/export/交付链路，不扩展 Phase 2.20-2.55 冻结链路。
+- 不把人工修改摘要注入现有 AI draft prompt，不改写 Phase 3 的 AI 回复建议结果。
+- 不把 review_decisions 或摘要作为事实依据，不覆盖 Phase 4 知识库/FAQ/服务/地址/价格/优惠/售后依据。
+- 不绕过或削弱 Phase 5 Hooks 安全校验。
+- 不实现自动回复、真实平台发送、`sent_replies`、delivered/sent 状态、外部 Hooks、队列或 worker。
+- 不启动 Phase 6.4、Phase 7 或商业化/多平台能力。
+验收：
+- A/B 商家的 revision insights、learning candidates 和 evidence_refs 互不可见、互不影响。
+- 缺少 `review_decisions:read` 时阻止读取 Phase 6.3 摘要和候选。
+- 每个候选项可追溯到同租户 `review_decisions`，且固定 `needs_human_review`。
+- 无 review_decisions 时输出安全空摘要。
+- Phase 6.3 read model 不进入 `prompt_context`，不影响知识依据、Hooks 结果、发送状态或任何自动学习写入。
+
+### Phase 6.4：Mock AI 草稿语气参考应用与不同商家风格预览
+已做：
+- 增加 tenant-scoped `style_application_context`，只读取当前租户可见的 `merchant_tone_profiles`、`speech_samples`、`style_feature_summary`，并只读参考 `style_revision_insights`。
+- `domain/aiSuggestion` 在 Phase 4 知识检索之后、Phase 5 Mock Hooks 之前，把 `style_application_context` 传给本地 deterministic Mock ModelProvider，只影响称呼、开头、句式、确认表达和结尾提示。
+- Mock AI draft 写入 `reply_drafts` 时记录 `style_application_context`、`style_references_applied`、`style_references_unused`，并固定 `fact_source_allowed=false`、`training_used=false`、`vector_store_used=false`、`real_model_network_called=false`、`automatic_send_allowed=false`、`sent_replies_written=false`。
+- 工作台 draft read model 展示 style application 状态、已使用/未使用 style references、未使用原因和人工审核提示。
+- 测试覆盖同一客户问题在两个商家下生成不同风格 Mock AI draft、style 不成为事实依据、Hooks 阻断优先、无 style 数据安全 fallback、租户隔离、不写 messages/sent_replies、不调用真实模型/网络/向量/训练、不触发自动发送。
+不做：
+- 不接真实模型、豆包/OpenAI/API、网络请求、embedding、向量数据库、训练或自主学习自动生效。
+- 不让 style reference 覆盖 Phase 4 知识库/FAQ/服务/地址/价格/优惠/售后依据；缺事实依据仍保持不编造和人工补充提示。
+- 不绕过或削弱 Phase 5 Hooks；高风险、禁答、事实冲突、缺依据仍转人工或阻断。
+- 不写 `messages` 作为已发送内容，不写 `sent_replies`，不设置 delivered/sent，不调用平台发送，不创建队列/worker/外部 Hooks。
+- 不创建或推进 Phase 2 learning_proposals/apply/export/交付链路，不扩展 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 6.5、Phase 7 或商业化/多平台能力。
+验收：
+- 同一问题在不同商家下的本地 Mock AI draft 呈现不同表达风格。
+- style references 只影响表达，不进入事实依据，不覆盖知识、商家变量或 Hooks 结果。
+- draft 和 workbench 可见 applied/unused style references 与仍需人工确认原因。
+- 无 style 数据时输出安全 fallback；跨租户 style refs 不可见。
+- `human_review_required=true`、`automatic_send_allowed=false`、`sent_replies_written=false`、`training_used=false`、`vector_store_used=false`、`real_model_network_called=false`、`fact_source_allowed=false for style refs` 全部保持。
+
+### Phase 6 收口审计：话术学习与拟人化范围验收与进入 Phase 7 准备
+结论：通过，建议进入 Phase 7 的保守起点。
+审计结论：
+- Phase 6.1 的 tenant-scoped `speech_samples` 和 `merchant_tone_profiles` 边界成立；读写经过 authenticated context、RBAC 和 audit，员工只读、管理员管理，且固定 style-only，不训练、不写向量库、不调用真实模型、不自动发送。
+- Phase 6.2 的 `style_feature_summary` 是 deterministic/local read model，只读取当前租户可见话术样本和语气配置，统计项带 `evidence_refs`，工作台只读展示，不进入事实依据、不覆盖知识库/规则/Hooks。
+- Phase 6.3 的 `style_revision_insights` / `style_learning_candidates` 只读取当前租户 `review_decisions`，候选固定 `needs_human_review`，不写入 `speech_samples`、`merchant_tone_profiles`、知识库、规则、租户配置、模型设置、`messages` 或 `sent_replies`。
+- Phase 6.4 的本地 deterministic Mock AI draft 能在同一问题下体现不同商家表达风格；style 只影响称呼、开头、句式、确认表达和结尾提示，事实仍来自 Phase 4 `context_sources` 和商家变量，Phase 5 Mock Hooks 仍优先阻断。
+- Phase 6 保持 `human_review_required=true`、`automatic_send_allowed=false`、`sent_replies_written=false`、`training_used=false`、`vector_store_used=false`、`real_model_network_called=false`，不写 `messages` 作为已发送内容，不写 `sent_replies`，不设置 delivered/sent，不创建队列/worker/外部 Hooks。
+- Phase 2.20-2.55 冻结导出/交付/发送前复核/多层授权/证据包/预检/申请占位链路未被延展。
+Phase 7.1 建议名称：`Phase 7.1：低风险意图白名单只读配置与自动回复不可发送闸门`。
+Phase 7.1 保守边界建议：
+- 只做 tenant-scoped 低风险意图白名单、自动回复前置条件、人工优先标记和不可发送保护的只读配置/预检展示。
+- 即使预检通过，也必须继续固定 `automatic_send_allowed=false`，不得真实发送，不得写 `sent_replies`，不得设置 delivered/sent，不得创建队列、worker、平台请求或外部 Hooks。
+- 低风险 style reference 只能影响表达风格，不能作为事实依据，不能覆盖 Phase 4 知识库/商家变量、Phase 5 Hooks、安全闸机或人工可控边界。
+主要风险：
+- Phase 2.20-2.55 冻结链路测试体量大，完整 `pnpm run check` 耗时较高。
+- Phase 7 一旦进入自动回复能力，必须先收紧安全、审计、人工可控和不可发送闸门，再考虑任何真实发送能力。
+
+### Phase 7.1：低风险意图白名单只读配置与自动回复不可发送闸门
+已做：
+- 新增 tenant-scoped `low_risk_intent_allowlists` 配置/read 边界，当前只表达 booking、address_hours、service_scope 等低风险候选意图及允许的 Phase 4 知识分类。
+- 新增 `domain/autoReplyPreflight` read model，只读取当前租户可见的 reply draft、Phase 4 context_sources、最新 Phase 5 Mock Hooks、tenant_config、conversation、customer 和低风险白名单。
+- 预检展示 intent 是否命中白名单、Phase 4 事实依据是否存在、Phase 5 Hooks 是否全部通过、租户 auto_reply 开关是否只读/关闭、是否人工优先、失败原因和阻断顺序。
+- Hooks 阻断、高风险/禁答/退款/投诉/差评/金额争议、无事实依据、未命中白名单、人工优先和租户开关关闭均不能进入可发送状态。
+- 工作台展示 Phase 7.1 预检结果和失败原因；即使低风险命中且 Hooks pass，也固定 `automatic_send_allowed=false`、`real_platform_send_allowed=false`、`sent_replies_written=false`、`human_review_required=true`、`execution_blocked=true`。
+- 测试覆盖租户隔离、权限控制、白名单命中但仍不可发送、无事实依据不可通过、Hooks 阻断优先、高风险/禁答不允许进入低风险、不会写 messages/sent_replies、不会调用真实平台/队列/worker/网络/真实模型/向量/训练。
+不做：
+- 不实现真实自动回复，不调用平台发送，不写 `sent_replies`，不设置 delivered/sent，不写真实消息，不创建队列/worker/外部 Hooks。
+- 不接真实模型、豆包/OpenAI/API、网络请求、embedding、向量数据库、训练或自主学习自动生效。
+- 不让白名单绕过 Phase 4 事实依据、Phase 5 Hooks、禁答规则、风险场景或人工审核策略。
+- 不把 Phase 6 风格能力作为自动发送依据；风格只影响 Mock draft 表达，不决定发送资格。
+- 不创建或推进 Phase 2 learning_proposals/apply/export/交付链路，不扩展 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 7.2、商业化、多平台真实接入或真实发送能力。
+验收：
+- A/B 商家的低风险白名单和预检结果互不可见、互不影响。
+- 缺少 `low_risk_intent_allowlists:read` 权限时不能读取白名单或预检。
+- 命中低风险白名单且 Phase 4/5 条件通过时，状态只能是 `qualified_but_execution_blocked`，仍不可自动发送和不可真实发送。
+- 无 Phase 4 事实依据、Phase 5 Hooks 阻断、高风险/禁答/人工优先均输出明确 failure reasons。
+- `messages` 和 `sent_replies` 不增加，不调用真实平台/队列/worker/网络/模型/向量/训练。
+
+### Phase 7.2：自动回复开关待审核配置与不可启用保护
+已做：
+- 新增 tenant-scoped `auto_reply_switch_requests` 申请/read 边界和 `domain/autoReplySwitchPolicy` 只读策略快照。
+- 管理员可以本地记录 `request_enable`、`request_disable` 或 `keep_disabled` 意图，包含申请人、申请原因、风险确认、可选 Phase 7.1 preflight 关联和待审核状态。
+- 即使申请开启且 Phase 7.1 预检显示 `qualified_but_execution_blocked`，策略仍固定 `effective_auto_reply_enabled=false`、`automatic_send_allowed=false`、`real_platform_send_allowed=false`、`sent_replies_written=false`、`human_review_required=true`、`execution_blocked=true`。
+- 未通过 Phase 7.1 预检、无白名单、Hooks 阻断、无事实依据、人工优先或风险未确认时，申请 read model 输出明确 `enable_blocking_reason_codes` 和阻断原因。
+- 工作台展示自动回复开关申请状态、最新申请、风险确认要求、Phase 7.1 预检关联、不可启用原因和无副作用标志。
+- 测试覆盖租户隔离、权限控制、申请开启但 effective false、预检/Hooks/事实依据/风险确认阻断、不会写 messages/sent_replies、不会调用真实平台/队列/worker/网络/真实模型/向量/训练。
+不做：
+- 不实现真实自动回复，不把 `tenant_configs.auto_reply_enabled` 作为真实自动发送生效开关，不调用平台发送，不写 `sent_replies`，不设置 delivered/sent，不写真实消息，不创建队列/worker/外部 Hooks。
+- 不接真实模型、豆包/OpenAI/API、网络请求、embedding、向量数据库、训练或自主学习自动生效。
+- 不让开关绕过 Phase 4 事实依据、Phase 5 Hooks、Phase 7.1 白名单预检、禁答规则、风险场景或人工审核策略。
+- 不把 Phase 6 风格能力作为自动发送或启用开关依据。
+- 不创建或推进 Phase 2 learning_proposals/apply/export/交付链路，不扩展 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 7.3、商业化、多平台真实接入或真实发送能力。
+验收：
+- A/B 商家的自动回复开关申请和策略快照互不可见、互不影响。
+- 缺少 `auto_reply_switch_requests:read` 权限时不能读取申请或策略，缺少 `auto_reply_switch_requests:write` 时不能创建申请。
+- 申请开启、关闭或保持关闭都只能进入待审核/记录状态，effective state 必须保持 false。
+- 工作台能看到申请状态、风险确认、Phase 7.1 预检关联和不可启用原因。
+- `messages` 和 `sent_replies` 不增加，不调用真实平台/队列/worker/网络/模型/向量/训练。
+
+### Phase 7.3：客户人工优先标记与自动回复阻断展示
+已做：
+- 新增 tenant-scoped `manual_priority_marks` 本地 mock 记录/read model，支持 customer 或 conversation target，并记录原因、级别、来源、操作者、状态和创建时间。
+- 管理员/客服可在本地 mock 层记录 active/resolved 人工优先标记；创建时校验目标客户/会话必须属于当前租户，读取/创建分别需要 `manual_priority_marks:read` / `manual_priority_marks:write`。
+- Phase 7.1 `autoReplyPreflight` 聚合当前租户 active 人工优先标记；只要客户或会话人工优先，即输出 `manual_priority_required=true`、`manual_priority_required` failure reason，且保持 `automatic_send_allowed=false`、`real_platform_send_allowed=false`、`sent_replies_written=false`、`human_review_required=true`、`execution_blocked=true`。
+- Phase 7.2 `autoReplySwitchPolicy` 在关联 preflight 命中人工优先时输出明确 `manual_priority_required` enable blocking reason，申请开启仍不可启用，effective state 固定 false。
+- 工作台展示人工优先来源、原因、级别、关联客户/会话、来源数量和当前阻断状态，并继续展示不可发送、不可真实平台发送、不可写 sent_replies、必须人工审核和 execution blocked。
+- 测试覆盖租户隔离、权限控制、跨租户不可见、人工优先阻断低风险白名单命中、人工优先阻断开关启用申请、清晰失败原因、不写 messages/sent_replies、不调用真实平台/队列/worker/网络/真实模型/向量/训练。
+不做：
+- 不实现真实自动回复，不启用 `tenant_configs.auto_reply_enabled` 为真实生效，不调用平台发送，不写 `sent_replies`，不设置 delivered/sent，不写真实消息，不创建队列/worker/外部 Hooks。
+- 不接真实模型、豆包/OpenAI/API、网络请求、embedding、向量数据库、训练或自主学习自动生效。
+- 不让人工优先绕过 Phase 4 事实依据、Phase 5 Hooks、Phase 7.1 白名单预检、Phase 7.2 开关不可启用保护、禁答规则或风险场景；人工优先只能让自动回复更保守。
+- 不把 Phase 6 风格能力作为自动发送或取消人工优先的依据。
+- 不创建或推进 Phase 2 learning_proposals/apply/export/交付链路，不扩展 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 7.4、商业化、多平台真实接入或真实发送能力。
+验收：
+- A/B 商家的人工优先标记、preflight 阻断和 switch policy 阻断互不可见、互不影响。
+- 缺少 `manual_priority_marks:read` 时不能读取标记，缺少 `manual_priority_marks:write` 时不能创建标记。
+- active 人工优先会阻断低风险白名单命中和开关启用申请，并输出明确失败原因。
+- 所有相关 read model 固定不可自动发送、不可真实发送、不可写 sent_replies、必须人工审核、execution blocked。
+- `messages` 和 `sent_replies` 不增加，不调用真实平台/队列/worker/网络/模型/向量/训练。
+
+### Phase 7.4：自动发送审计占位与不可发送事件快照
+已做：
+- 新增 tenant-scoped `auto_reply_audit_snapshots` read model 和 `domain/autoReplyAuditSnapshot` 聚合入口。
+- 快照只读取当前租户可见候选草稿、会话/客户、Phase 7.1 preflight、Phase 7.2 switch policy、Phase 7.3 manual priority marks、Phase 5 本地 Mock Hooks、Phase 4 事实依据状态，以及 Phase 3/6 草稿/风格元数据。
+- 工作台详情展示审计快照、候选草稿、阻断来源、阻断原因、人工复核要求、低风险命中但仍不可发送、开关状态、人工优先状态、Hooks/事实校验状态。
+- 所有快照固定 `automatic_send_allowed=false`、`real_platform_send_allowed=false`、`sent_replies_written=false`、`platform_delivery_status=not_sent`、`delivered_or_sent=false`、`queue_created=false`、`worker_created=false`、`execution_blocked=true`、`human_review_required=true`。
+- 测试覆盖租户隔离、权限控制、低风险白名单命中仍产生不可发送审计快照、开关待审核/人工优先/Hooks 阻断/事实依据缺失进入 blocking reasons、不会写 messages/sent_replies、不会创建队列/worker、不会调用真实平台/网络/模型/向量/训练。
+不做：
+- 不实现真实自动回复，不启用 `tenant_configs.auto_reply_enabled` 为真实生效，不调用平台发送，不写 `sent_replies`，不设置 delivered/sent，不写真实消息，不创建队列/worker/外部 Hooks。
+- 不接真实模型、豆包/OpenAI/API、网络请求、embedding、向量数据库、训练或自主学习自动生效。
+- 不让审计快照成为发送依据；它只能解释为什么不能自动发送、为什么需要人工。
+- 不绕过 Phase 4 事实依据、Phase 5 Hooks、Phase 7.1 白名单预检、Phase 7.2 开关不可启用保护、Phase 7.3 人工优先阻断、禁答规则或风险场景。
+- 不把 Phase 6 风格能力作为自动发送依据。
+- 不创建或推进 Phase 2 learning_proposals/apply/export/交付链路，不扩展 Phase 2.20-2.55 冻结链路。
+- 不启动 Phase 7.5、Phase 8、商业化、多平台真实接入或真实发送能力。
+验收：
+- A/B 商家的自动发送审计快照互不可见、互不影响。
+- 缺少 `auto_reply_audit_snapshots:read` 时不能读取审计快照。
+- 命中低风险白名单且 Hooks/事实依据通过时仍只生成 `execution_blocked_not_sent` 快照。
+- 人工优先、Hooks 阻断、事实依据缺失、开关待审核或不可启用均进入清晰 blocking reasons。
+- `messages` 和 `sent_replies` 不增加，不调用真实平台/队列/worker/网络/模型/向量/训练。
+
+### Phase 7 收口审计：自动回复安全边界验收与进入下一阶段准备
+结论：通过，建议 Phase 7 停止在 7.4，不自动新增 Phase 7.5。
+审计结论：
+- Phase 7.1、7.2、7.3、7.4 已形成 MVP 所需闭环：低风险白名单只读、开关申请待审核且不可启用、人工优先阻断、不可发送审计快照。
+- 工作台能解释 AI 可以给回复建议，但当前不能自动发送：低风险命中、开关申请、人工优先和审计快照均继续显示 `automatic_send_allowed=false`、`real_platform_send_allowed=false`、`sent_replies_written=false`、`human_review_required=true`、`execution_blocked=true`。
+- 权限、租户隔离、审计、用量和安全字段仍保持清楚；读取/创建均走 authenticated context、RBAC、tenant-scoped read model 和 audit 记录。
+- 测试覆盖不可发送边界、无真实平台发送、无 `sent_replies`、无队列/worker、无真实模型/网络/向量/训练。
+不做：
+- 不实现真实自动回复，不启用 `tenant_configs.auto_reply_enabled` 为真实生效，不调用平台发送，不写 `sent_replies`，不设置 delivered/sent，不写真实消息，不创建队列/worker/外部 Hooks。
+- 不接真实模型、豆包/OpenAI/API、网络请求、embedding、向量数据库、训练、自主学习自动生效。
+- 不创建 Phase 7.5，不推进 Phase 8，不做商业化、多平台真实接入、真实发送、自动发送执行、自动发送白名单生效或任何外部动作。
+- 不创建或推进 Phase 2 learning_proposals/apply/export/交付链路，不扩展 Phase 2.20-2.55 冻结链路。
+后续：
+- 若要做真实平台接入、真实模型、向量数据库、豆包 2.1、自主学习、商业化部署或无人值守自动客服，必须作为新的主对话决策和明确大阶段重新立项。
+- 当前 MVP 继续保持“AI 生成回复建议，人工确认/编辑后 mock 发送或人工处理”。
+
+## Phase 6：话术学习与拟人化
+目标：让不同商家回复有差异。
+要做：
+- 历史优秀话术库。
+- 人工修改记录学习。
+- 商家语气配置。
+- 常用称呼和表达习惯。
+验收：
+- 同一问题，不同商家生成不同风格回复。
+- 风格不能覆盖事实和规则。
+
+## Phase 7：低风险自动回复
+目标：先完成低风险自动回复的安全边界与不可发送闭环；当前 Phase 7 已收口到 7.4，不开放真实自动发送。
+要做：
+- 自动回复开关待审核配置。
+- 低风险意图白名单只读配置。
+- 客户人工优先标记。
+- 自动发送审计占位与不可发送快照。
+验收：
+- 地址、营业时间、预约流程等低风险候选只能进入建议/预检/审计展示，仍不可自动发送。
+- 高风险问题仍然转人工。
+- 低风险命中、开关申请、人工优先与审计快照均不能写 `sent_replies`、不能调用平台、不能创建队列/worker、不能设置 delivered/sent。
+
+## Phase 8：商业化与多平台扩展
+目标：进入收费和多渠道阶段。
+要做：
+- 套餐。
+- 用量限制。
+- 账单。
+- 支付接口。
+- 美团/点评/抖音 ChannelAdapter。
+验收：
+- 能按套餐限制使用。
+- 新平台接入不重写核心 AI 逻辑。
+

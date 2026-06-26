@@ -1,0 +1,19 @@
+{
+  "name": "ai-customer-service-saas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Phase 7.4 tenant-scoped auto-reply audit snapshot read model with automatic sending locked off and no platform delivery or sent_replies.",
+  "scripts": {
+    "dev": "node scripts/dev-server.mjs",
+    "lint": "node scripts/lint.mjs",
+    "typecheck": "node scripts/check-js.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node --test",
+    "check": "node scripts/lint.mjs && node scripts/check-js.mjs && node --test && node scripts/build.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  }
+}

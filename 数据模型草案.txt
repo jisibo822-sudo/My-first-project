@@ -1,0 +1,2225 @@
+﻿# 定制化 AI 客服数据模型草案
+
+## 设计原则
+所有商家业务数据必须绑定 tenant_id。
+所有 AI 行为必须可追踪。
+所有平台消息必须先转换为内部统一结构。
+
+## 核心表
+
+### tenants 商家租户表
+- id
+- name
+- industry
+- status
+- plan_id
+- created_at
+- updated_at
+
+### users 用户表
+- id
+- tenant_id
+- name
+- phone
+- email
+- password_hash
+- status
+- created_at
+
+### roles 角色表
+- id
+- tenant_id
+- name
+- permissions
+
+### staff_profiles 员工资料表
+- id
+- tenant_id
+- user_id
+- display_name
+- avatar
+- service_status
+
+### channels 渠道账号表
+- id
+- tenant_id
+- channel_type
+- channel_name
+- external_account_id
+- config_encrypted
+- status
+
+### customers 客户表
+- id
+- tenant_id
+- channel_id
+- external_customer_id
+- nickname
+- phone
+- tags
+- risk_level
+- manual_priority
+- created_at
+
+### conversations 会话表
+- id
+- tenant_id
+- channel_id
+- customer_id
+- status
+- intent
+- risk_level
+- assigned_user_id
+- last_message_at
+
+### messages 消息表
+- id
+- tenant_id
+- conversation_id
+- channel_id
+- customer_id
+- sender_type
+- sender_id
+- message_type
+- content
+- raw_payload
+- sent_by_ai
+- sent_by_user_id
+- created_at
+
+### reply_drafts 人工回复草稿表
+- id
+- tenant_id
+- conversation_id
+- content
+- source（manual / mock_ai_suggestion）
+- created_by_user_id
+- updated_by_user_id
+- approval_status
+- model_provider（mock_ai_suggestion 时记录）
+- model_name（mock_ai_suggestion 时记录）
+- provider_type（Phase 3.1 mock_ai_suggestion 时记录 local_mock）
+- prompt_context（Phase 3.1 记录租户配置、最近客户消息、知识上下文、provider metadata；Phase 6.4 可包含 `style_application_context`，仅作为本地 Mock 草稿表达风格上下文，不是事实依据）
+- context_sources（Phase 3.1 记录 tenant-scoped 知识上下文来源；Phase 4.2 FAQ 命中时包含 knowledge_category=faq、matched_question、matched_answer、match_reason、source_title、status；Phase 4.3 服务项目命中时包含 knowledge_category=service_item、matched_service_name、matched_service_description、matched_scope、match_reason、source_title、status；Phase 4.4 地址营业时间命中时包含 knowledge_category=location_hours、matched_location_name、matched_address、matched_business_hours、match_reason、source_title、status；Phase 4.5 价格说明命中时包含 knowledge_category=pricing、matched_price_item_name、matched_price_amount_text、matched_price_scope、match_reason、source_title、status；Phase 4.6 优惠活动命中时包含 knowledge_category=promotion、matched_promotion_name、matched_promotion_summary、matched_promotion_terms、matched_validity_text、match_reason、source_title、status；Phase 4.7 售后政策命中时包含 knowledge_category=after_sales_policy、matched_policy_name、matched_policy_summary、matched_policy_scope、matched_required_materials、matched_handling_process、match_reason、source_title、status）
+- style_application_context（Phase 6.4 本地 deterministic Mock AI 草稿语气参考上下文；只来自当前租户可见 style refs；固定 human_review_required=true、automatic_send_allowed=false、sent_replies_written=false、training_used=false、vector_store_used=false、real_model_network_called=false、fact_source_allowed=false）
+- style_references_applied（Phase 6.4 已用于 Mock 草稿表达风格的 reference refs，包含 resource_type/resource_id/field_name/usage_status/usage_reason；不得进入 context_sources 或事实依据）
+- style_references_unused（Phase 6.4 未用于 Mock 草稿表达风格的 reference refs 及原因，例如禁用表达只展示给人工审核、revision insights 仍需人工确认）
+- safety_status / safety_check_status（Phase 5.1 本地 Mock Hooks 结果 pass/block/not_checked）
+- auto_send_allowed / automatic_send_allowed（Phase 5.1 固定 false；通过校验也不开放自动发送）
+- requires_human_review（Phase 5.1 固定 true；退款、投诉、差评、金额争议等必须人工确认）
+- safety_reasons / safety_block_reasons / safety_risk_reasons（Phase 5.1 本地同步安全原因和转人工原因）
+- safety_risk_categories（Phase 5.1 例如 refund / complaint / bad_review / amount_dispute / evidence_gap）
+- safety_context_source_ids / safety_basis（Phase 5.1 记录本地校验依据、客户消息、conversation/customer context 和 context_sources ids）
+- safety_checked_at / safety_mock_checked_at / safety_checked_by（Phase 5.1 本地 mock 校验时间和操作者）
+- fact_check_status（Phase 5.2 本地 deterministic 事实校验 pass/block/not_checked）
+- fact_check_reasons / fact_risk_categories（Phase 5.2 缺少依据或明显冲突的事实校验原因和风险分类）
+- unsupported_claims（Phase 5.2 draft 中缺少 tenant context source 依据的价格、地址营业时间、优惠或售后政策 claim）
+- conflicting_claims（Phase 5.2 draft 和已命中 pricing/location_hours/promotion/after_sales_policy context source 明显冲突的 claim）
+- missing_basis_reasons（Phase 5.2 缺少 pricing、location_hours、promotion、after_sales_policy 依据的本地拦截原因）
+- fact_basis_context_source_ids（Phase 5.2 事实校验使用的 context_sources ids）
+- fact_checked_at / mock_fact_checked_at（Phase 5.2 本地 mock fact check 时间）
+- prohibited_rule_status（Phase 5.3 本地 deterministic 商家禁答规则校验 pass/block/not_checked）
+- prohibited_rule_reasons（Phase 5.3 命中的商家禁答/禁承诺规则原因）
+- matched_prohibited_rules / matched_rule_ids（Phase 5.3 命中的当前租户 forbidden_promises / attention_notes 规则摘要和规则 id）
+- prohibited_rule_categories（Phase 5.3 例如 refund_compensation_exchange / sensitive_credentials / off_platform_transaction / professional_advice）
+- prohibited_rule_checked_at / mock_prohibited_rule_checked_at（Phase 5.3 本地 mock 禁答规则校验时间）
+- risk_scene_status（Phase 5.4 本地 deterministic 风险场景校验 pass/block/not_checked）
+- risk_scene_level（Phase 5.4 风险场景等级 low/medium/high）
+- risk_scene_reasons（Phase 5.4 命中的风险场景转人工原因）
+- matched_risk_scenes（Phase 5.4 命中的退款退货换货赔付、投诉差评曝光、金额价格争议、敏感凭证账号安全、平台外交易、高情绪/多次未解决等场景）
+- risk_scene_categories（Phase 5.4 例如 after_sales_dispute / complaint_reputation / amount_price_dispute / account_security / off_platform_transaction / high_complaint_pressure）
+- risk_scene_basis（Phase 5.4 记录客户消息、draft、conversation/customer context 和 context_sources ids）
+- risk_scene_checked_at / mock_risk_scene_checked_at（Phase 5.4 本地 mock 风险场景校验时间）
+- auto_reply_permission_status（Phase 5.5 本地 deterministic 自动回复权限只读校验 pass/block/not_checked）
+- auto_reply_permission_reasons（Phase 5.5 当前租户自动回复配置、人工优先、风险/事实/禁答阻断和 Phase 7 前不可自动发送原因）
+- auto_reply_permission_sources（Phase 5.5 权限来源快照，包括 tenant_config、conversation、customer_context、Phase 5 local mock hook results）
+- auto_reply_policy_snapshot（Phase 5.5 只读策略快照，记录 auto_reply_enabled、manual priority、risk/fact/prohibited/risk scene 状态和 auto_send_allowed=false）
+- manual_priority_required（Phase 5.5 当前客户/会话人工优先时为 true）
+- permission_checked_at / mock_permission_checked_at（Phase 5.5 本地 mock 权限校验时间）
+- handoff_required（Phase 5.6 本地 Mock Hooks 汇总后仍需人工处理；本阶段固定 true，不代表创建真实工单）
+- handoff_reason_summary（Phase 5.6 汇总 baseline safety、fact check、prohibited rule、risk scene、auto-reply permission 后的客服/商家可读转人工原因摘要）
+- handoff_reason_codes / handoff_reason_details（Phase 5.6 按来源分组的原因 code、状态、分类、严重级别和原始原因明细；不覆盖原始 safety/fact/prohibited/risk/permission 字段）
+- handoff_basis_context_source_ids（Phase 5.6 汇总转人工原因使用的 tenant-scoped context source ids）
+- handoff_audit_snapshot（Phase 5.6 只读审计快照，记录来源状态、来源原因数量、handoff reason codes、tenant/draft/conversation/hook result 关联和不可发送标记）
+- handoff_recorded_at / mock_handoff_recorded_at（Phase 5.6 本地 mock 转人工原因汇总记录时间）
+- requires_human_review（Phase 3.1 mock_ai_suggestion 固定 true）
+- automatic_send_allowed（Phase 3.1 mock_ai_suggestion 固定 false）
+- platform_delivery_status（默认 not_sent）
+- created_at
+- updated_at
+
+### tenant_configs 商家配置表
+- id
+- tenant_id
+- shop_name
+- address
+- business_hours
+- service_scope
+- tone_style
+- forbidden_promises
+- attention_notes
+- auto_reply_enabled
+- updated_at
+
+### low_risk_intent_allowlists 低风险意图白名单配置 / Read Model（Phase 7.1）
+- id
+- tenant_id
+- allowed_intents（intent / label / allowed_knowledge_categories / status / read_only_phase）
+- config_status（active / draft / archived）
+- read_only（Phase 7.1 固定 true）
+- automatic_send_allowed（固定 false）
+- real_platform_send_allowed（固定 false）
+- sent_replies_written（固定 false）
+- human_review_required（固定 true）
+- execution_blocked（固定 true）
+- updated_by_user_id
+- updated_at
+- Phase 7.1 仅作为 tenant-scoped 低风险候选意图配置/read 边界；需要 `low_risk_intent_allowlists:read` 权限读取，管理员写权限仅为后续受控配置边界预留。
+- 白名单不得绕过 Phase 4 知识/事实依据、Phase 5 Hooks、禁答规则、风险场景、人工优先或人工审核策略。
+- 白名单不得写 messages、sent_replies，不得设置 delivered/sent，不得调用平台发送、队列、worker、外部 Hooks、真实模型、网络、向量库或训练。
+
+### auto_reply_preflight 自动回复资格预检 Read Model（Phase 7.1）
+- preflight_id
+- tenant_id
+- draft_id
+- conversation_id
+- phase（Phase 7.1）
+- preflight_status（qualified_but_execution_blocked / blocked_before_execution）
+- intent
+- intent_in_low_risk_allowlist
+- matched_allowlist_id
+- matched_allowlist_entry
+- allowed_knowledge_categories
+- phase_4_fact_basis_available
+- phase_4_fact_basis_context_source_ids
+- phase_5_hooks_status
+- phase_5_hooks_passed
+- phase_5_hooks_result_id
+- phase_5_fact_check_status
+- phase_5_prohibited_rule_status
+- phase_5_risk_scene_status
+- tenant_auto_reply_switch_readonly（固定 true）
+- tenant_auto_reply_enabled
+- manual_priority_required
+- manual_priority_mark_sources（Phase 7.3 active manual_priority_marks 来源快照）
+- manual_priority_mark_reason_codes
+- manual_priority_mark_reasons
+- manual_priority_mark_levels
+- failure_reasons / failure_reason_codes
+- human_review_reason
+- automatic_send_allowed（固定 false）
+- real_platform_send_allowed（固定 false）
+- sent_replies_written（固定 false）
+- human_review_required（固定 true）
+- execution_blocked（固定 true）
+- platform_message_sent（固定 false）
+- platform_delivery_status（not_sent）
+- messages_written（固定 false）
+- queue_created / worker_created / external_hooks_called（固定 false）
+- real_model_network_called / doubao_api_called / openai_api_called（固定 false）
+- vector_store_used / training_used（固定 false）
+- checked_at
+- Phase 7.1 只读聚合当前租户可见 reply_drafts、context_sources、hook_results、tenant_configs、conversations、customers、low_risk_intent_allowlists 和 Phase 7.3 manual_priority_marks。
+- 即使所有前置条件通过，也只能表达 `qualified_but_execution_blocked`，不得表达 sent / delivered / queued / running / auto_sent / platform_sent。
+
+### auto_reply_switch_requests 自动回复开关申请/待审核配置 Read Model（Phase 7.2）
+- id
+- tenant_id
+- requested_action（request_enable / request_disable / keep_disabled）
+- requested_by_user_id
+- request_reason
+- draft_id（可选，用于关联 Phase 7.1 auto_reply_preflight）
+- risk_acknowledged
+- request_status（pending_enable_review_execution_blocked / closed_or_disable_intent_recorded）
+- request_read_model_only（固定 true）
+- switch_change_applied（固定 false）
+- tenant_config_written（固定 false）
+- requested_auto_reply_enabled
+- risk_confirmation_required
+- phase_7_1_preflight_status
+- phase_7_1_preflight_failure_reason_codes
+- manual_priority_required（Phase 7.3 关联 preflight 发现客户/会话人工优先时为 true）
+- manual_priority_mark_sources
+- enable_blocking_reasons / enable_blocking_reason_codes
+- effective_auto_reply_enabled（固定 false）
+- automatic_send_allowed（固定 false）
+- real_platform_send_allowed（固定 false）
+- sent_replies_written（固定 false）
+- human_review_required（固定 true）
+- execution_blocked（固定 true）
+- platform_message_sent（固定 false）
+- platform_delivery_status（not_sent）
+- messages_written（固定 false）
+- queue_created / worker_created / external_hooks_called（固定 false）
+- real_model_network_called / doubao_api_called / openai_api_called（固定 false）
+- vector_store_used / training_used（固定 false）
+- created_at
+- preflight_checked_at
+- Phase 7.2 只允许记录 tenant-scoped 开关申请/只读 mock 状态，读取需要 `auto_reply_switch_requests:read`，创建需要 `auto_reply_switch_requests:write`。
+- 即使 requested_action=request_enable、risk_acknowledged=true 且 Phase 7.1 preflight 为 qualified，也不得把 `tenant_configs.auto_reply_enabled` 变成有效自动发送开关，不得写 messages/sent_replies，不得调用平台、队列、worker、外部 Hooks、真实模型、网络、向量库或训练。
+
+### auto_reply_switch_policy 自动回复开关只读策略快照（Phase 7.2）
+- policy_id
+- tenant_id
+- phase（Phase 7.2）
+- policy_status（request_recorded_effective_state_blocked / no_request_effective_state_blocked）
+- latest_request_id
+- latest_request
+- request_count
+- reason
+- effective_auto_reply_enabled（固定 false）
+- automatic_send_allowed（固定 false）
+- real_platform_send_allowed（固定 false）
+- sent_replies_written（固定 false）
+- human_review_required（固定 true）
+- execution_blocked（固定 true）
+- platform_message_sent（固定 false）
+- platform_delivery_status（not_sent）
+- messages_written（固定 false）
+- queue_created / worker_created / external_hooks_called（固定 false）
+- real_model_network_called / doubao_api_called / openai_api_called（固定 false）
+- vector_store_used / training_used（固定 false）
+- Phase 7.2 policy 只能作为当前租户申请与 Phase 7.1 预检的只读聚合展示；不得表达 enabled / auto_sent / platform_sent / delivered / queued / running 等真实执行语义。
+
+### manual_priority_marks 客户/会话人工优先标记 Read Model（Phase 7.3）
+- id
+- tenant_id
+- target_type（customer / conversation）
+- target_id（同租户 customer_id 或 conversation_id）
+- reason
+- level（low / medium / high）
+- source（staff_workbench / admin_review / fixture 等本地来源标签）
+- operator_user_id
+- status（active / resolved）
+- block_status（manual_priority_blocks_auto_reply）
+- read_model_only（固定 true）
+- manual_priority_required（active 时 true）
+- automatic_send_allowed（固定 false）
+- real_platform_send_allowed（固定 false）
+- sent_replies_written（固定 false）
+- human_review_required（固定 true）
+- execution_blocked（固定 true）
+- platform_message_sent（固定 false）
+- platform_delivery_status（not_sent）
+- messages_written（固定 false）
+- queue_created / worker_created / external_hooks_called（固定 false）
+- real_model_network_called / doubao_api_called / openai_api_called（固定 false）
+- vector_store_used / training_used（固定 false）
+- created_at
+- Phase 7.3 只允许管理员/客服在本地 mock 层记录或读取 tenant-scoped 人工优先标记；读取需要 `manual_priority_marks:read`，创建需要 `manual_priority_marks:write`，并且 target 必须属于当前租户。
+- active 人工优先标记只能让自动回复更保守：接入 Phase 7.1 preflight 和 Phase 7.2 switch policy 后必须输出 `manual_priority_required=true`、不可自动发送、不可真实发送、不可启用。
+- manual_priority_marks 不得写 messages、sent_replies，不得设置 delivered/sent，不得调用平台发送、队列、worker、外部 Hooks、真实模型、网络、向量库或训练。
+
+### auto_reply_audit_snapshots 自动发送审计占位 / 不可发送事件快照 Read Model（Phase 7.4）
+- snapshot_id
+- tenant_id
+- phase（Phase 7.4）
+- read_model_only（固定 true）
+- audit_placeholder_only（固定 true）
+- snapshot_status（execution_blocked_not_sent）
+- draft_id
+- conversation_id
+- customer_id
+- candidate_draft（id / content / candidate_intent / risk_level / context_source_ids / style_references_applied / style_references_unused / style_only_not_fact）
+- conversation_snapshot（id / status / intent / risk_level / manual_priority）
+- customer_snapshot（id / nickname / risk_level / manual_priority）
+- blocking_reasons / blocking_reason_codes（聚合 Phase 5 Hooks、Phase 7.1 preflight、Phase 7.2 switch policy、Phase 7.3 manual priority 和 Phase 7.4 只读占位原因）
+- human_review_reason
+- low_risk_allowlist（intent_in_low_risk_allowlist / matched_allowlist_id / low_risk_hit_but_still_not_send）
+- switch_state（policy_status / latest_request_id / effective_auto_reply_enabled 固定 false / enable_blocking_reason_codes）
+- manual_priority_state（manual_priority_required / manual_priority_mark_sources / reason codes / reasons / levels）
+- hooks_state（hook_result_id / status / fact_check_status / prohibited_rule_status / risk_scene_status / risk_level）
+- fact_basis_state（phase_4_fact_basis_available / phase_4_fact_basis_context_source_ids）
+- preflight_snapshot
+- switch_policy_snapshot
+- automatic_send_allowed（固定 false）
+- real_platform_send_allowed（固定 false）
+- sent_replies_written（固定 false）
+- platform_delivery_status（not_sent）
+- delivered_or_sent（固定 false）
+- queue_created / worker_created（固定 false）
+- execution_blocked（固定 true）
+- human_review_required（固定 true）
+- platform_message_sent / messages_written（固定 false）
+- external_hooks_called（固定 false）
+- real_model_network_called / doubao_api_called / openai_api_called（固定 false）
+- vector_store_used / training_used（固定 false）
+- captured_at
+- Phase 7.4 只允许作为 tenant-scoped 自动发送审计占位和不可发送事件快照展示；读取需要 `auto_reply_audit_snapshots:read`。
+- 审计快照不得成为发送依据，只能解释为什么不能自动发送、为什么需要人工复核。
+- auto_reply_audit_snapshots 不得写 messages、sent_replies，不得设置 delivered/sent，不得调用平台发送、队列、worker、外部 Hooks、真实模型、网络、向量库或训练。
+
+### knowledge_items 知识库表
+- id
+- knowledge_item_id
+- tenant_id
+- category（faq / service_item / location_hours / pricing / promotion / after_sales_policy）
+- type（Phase 4.1 与 category 保持一致，预留后续细分）
+- title
+- source_title
+- content
+- question（Phase 4.2 FAQ 最小问答结构；category/type=faq 时必填，旧数据可由 title 兼容推导）
+- answer（Phase 4.2 FAQ 最小问答结构；category/type=faq 时必填，旧数据可由 content 兼容推导）
+- aliases（Phase 4.2 FAQ 别名问法，用于 deterministic mock retrieval 本地匹配）
+- keywords（Phase 4.2 FAQ 关键词，用于 deterministic mock retrieval 本地匹配；旧 tags 可兼容为 FAQ keywords）
+- service_name（Phase 4.3 服务项目名称；category/type=service_item 时必填，旧数据可由 title 兼容推导）
+- service_aliases（Phase 4.3 服务项目别名/常见叫法，用于 deterministic mock retrieval 本地匹配）
+- service_description（Phase 4.3 服务项目说明；category/type=service_item 时必填，旧数据可由 content 兼容推导）
+- applicable_scope（Phase 4.3 服务项目适用范围；用于展示和本地匹配）
+- duration_or_process（Phase 4.3 服务项目时长或流程说明，可选；仅展示/匹配，不作承诺）
+- location_name（Phase 4.4 地址营业时间位置/门店名称；category/type=location_hours 时优先使用，旧数据可由 title 兼容推导）
+- address（Phase 4.4 地址字段；category/type=location_hours 时优先使用，旧数据可由 content 兼容推导）
+- business_hours（Phase 4.4 营业时间字段；缺失时必须提示人工确认，不允许编造）
+- address_aliases（Phase 4.4 地址/门店别名，用于 deterministic mock retrieval 本地匹配）
+- holiday_hours_note（Phase 4.4 节假日营业时间说明，可选；仅展示/匹配，不作承诺）
+- exception_note（Phase 4.4 临时调整/例外说明，可选；仅展示/匹配，不作承诺）
+- contact_hint（Phase 4.4 联系/路线提示，可选；仅展示/匹配，不作承诺）
+- price_item_name（Phase 4.5 价格说明项目名称；category/type=pricing 时优先使用，旧数据可由 title 兼容推导）
+- price_aliases（Phase 4.5 价格项目别名/常见问法，用于 deterministic mock retrieval 本地匹配）
+- price_amount_text（Phase 4.5 商家配置的价格说明文本，仅作为说明依据展示，不计算、不承诺最终报价）
+- price_scope（Phase 4.5 价格适用范围/条件说明；缺失时必须提示人工确认，不允许编造）
+- included_items（Phase 4.5 包含项目说明，可选；仅展示/匹配，不作优惠或服务承诺）
+- excluded_items（Phase 4.5 不包含项目说明，可选；仅展示/匹配，不作报价计算）
+- price_note（Phase 4.5 价格备注，可选；仅展示/匹配，不自动生成优惠或最终报价）
+- promotion_name（Phase 4.6 优惠活动名称；category/type=promotion 时优先使用，旧数据可由 title 兼容推导）
+- promotion_aliases（Phase 4.6 优惠活动别名/常见问法，用于 deterministic mock retrieval 本地匹配）
+- promotion_summary（Phase 4.6 商家配置的优惠说明文本，仅作为说明依据展示，不生成优惠券、不计算折扣、不承诺活动自动生效）
+- promotion_terms（Phase 4.6 优惠适用条件/条款说明；缺失时必须提示人工确认，不允许编造）
+- validity_text（Phase 4.6 有效期说明文本；仅展示/匹配，不自动判断活动当前可用）
+- applicable_scope（Phase 4.6 可复用于优惠活动适用范围；仅展示/匹配，不自动承诺适用）
+- promotion_note（Phase 4.6 优惠备注，可选；仅展示/匹配，不自动发布、同步或生效）
+- after_sales_policy_name（Phase 4.7 售后政策名称；category/type=after_sales_policy 时优先使用，旧数据可由 title 兼容推导）
+- after_sales_aliases（Phase 4.7 售后政策别名/常见问法，用于 deterministic mock retrieval 本地匹配；也兼容 aliases）
+- policy_summary（Phase 4.7 商家配置的售后政策摘要，仅作为说明依据展示，不创建真实售后工单、不承诺退款换货赔付）
+- policy_scope（Phase 4.7 售后政策适用范围；缺失时必须提示人工确认，不允许自动判断责任或适用性）
+- required_materials（Phase 4.7 售后政策所需材料说明，可选；仅展示/匹配，不自动审核材料）
+- time_limit_text（Phase 4.7 售后政策时限说明文本，可选；仅展示/匹配，不自动判断是否过期）
+- handling_process（Phase 4.7 售后处理流程说明；仅作为商家配置说明依据，不发起平台售后动作）
+- contact_hint（Phase 4.7 可复用于售后联系提示；仅展示/匹配，不自动联系或发送）
+- policy_note（Phase 4.7 售后政策备注，可选；仅展示/匹配，不作退款、换货、赔付或责任承诺）
+- status（active / draft / archived）
+- tags
+- enabled（兼容旧 mock retrieval；由 status=active 推导）
+- created_by_user_id
+- updated_by_user_id
+- updated_at
+- Phase 4.1 仅支持 tenant-scoped 读取、创建、编辑和展示，不做文件导入、富文本、向量检索、训练或外部数据库
+- Phase 4.2 仅细化 FAQ question/answer/aliases/keywords 与命中依据展示，不做向量库、embedding、真实 RAG、训练、自动学习、真实 Hooks、队列、worker、平台发送或专项服务/价格/优惠/售后完整能力
+- Phase 4.3 仅细化服务项目 service_name/service_aliases/service_description/applicable_scope/duration_or_process 与命中依据展示，不做地址营业时间、价格、优惠、售后政策完整专项能力，不做向量库、embedding、真实 RAG、训练、自动学习、真实 Hooks、队列、worker 或平台发送
+- Phase 4.4 仅细化地址营业时间 location_name/address/business_hours/address_aliases/holiday_hours_note/exception_note/contact_hint 与命中依据展示，不做价格、优惠、售后政策完整专项能力，不做向量库、embedding、真实 RAG、训练、自动学习、真实 Hooks、队列、worker 或平台发送
+- Phase 4.5 仅细化价格说明 price_item_name/price_aliases/price_amount_text/price_scope/included_items/excluded_items/price_note 与命中依据展示；价格只作为商家配置说明依据，不做计算、支付、报价承诺、优惠生成、动态定价、库存、会员价、平台价格同步或价格自动生效
+- Phase 4.6 仅细化优惠活动 promotion_name/promotion_aliases/promotion_summary/promotion_terms/validity_text/applicable_scope/promotion_note 与命中依据展示；优惠活动只作为商家配置说明依据，不做优惠券生成/核销、折扣计算、订单支付、活动发布、平台活动/优惠同步或优惠自动生效
+- Phase 4.7 仅细化售后政策 after_sales_policy_name/after_sales_aliases/policy_summary/policy_scope/required_materials/time_limit_text/handling_process/contact_hint/policy_note 与命中依据展示；售后政策只作为商家配置说明依据，不创建真实售后工单、不做退款/退货/换货/赔付承诺、不自动判断责任、不发起平台售后动作
+
+### speech_samples 话术样本表
+- id
+- speech_sample_id
+- tenant_id
+- sample_text
+- source_label（merchant_example / staff edited AI draft / manual note 等来源标签）
+- applicable_scene（适用场景，例如 after_sales_record_triage / booking）
+- sample_type（merchant_example / approved_reply / opening / closing / prohibited_example）
+- tone_tags（语气标签，只用于未来表达风格参考）
+- recommended_phrases（推荐表达，只能影响措辞）
+- forbidden_phrases（禁用表达，不能削弱禁答规则或安全拦截）
+- style_only_not_fact（固定 true；话术样本不得作为事实依据）
+- status（active / draft / archived）
+- created_by_user_id
+- updated_by_user_id
+- created_at
+- updated_at
+- Phase 6.1 仅支持 tenant-scoped 读取、基础管理和工作台只读展示；不得训练、自动学习生效、写向量库/embedding、调用真实模型、调用外部 Hooks、写 sent_replies、真实发送或覆盖知识库/安全校验
+
+### merchant_tone_profiles 商家语气配置表
+- id
+- merchant_tone_profile_id
+- tenant_id
+- default_tone（默认语气）
+- persona_notes（人设备注/客服角色说明，仅用于未来表达风格）
+- address_style（称呼习惯）
+- emoji_policy（表情策略）
+- punctuation_policy（标点策略）
+- recommended_expressions（推荐表达）
+- forbidden_expressions（禁用表达）
+- style_only_not_fact（固定 true；语气配置不得作为事实依据）
+- status（active / draft / archived）
+- created_by_user_id
+- updated_by_user_id
+- created_at
+- updated_at
+- Phase 6.1 语气配置只能作为 tenant-scoped style reference read model；不得覆盖 merchant variables、knowledge_items、hook_results、禁答规则、风险场景、自动回复权限或发送决策
+- created_at
+
+### style_feature_summary 语气特征摘要 Read Model（Phase 6.2）
+- tenant_id
+- summary_status（style_summary_available / no_active_style_samples）
+- sample_count / total_sample_count / active_sample_count / draft_sample_count / archived_sample_count
+- sample_status_counts（active / draft / archived 统计）
+- tone_profile_status
+- common_address_styles（来自 active merchant_tone_profiles.address_style，含 evidence_refs）
+- common_sentence_patterns（来自 active speech_samples.sample_text 的 deterministic 句首模式，含 evidence_refs）
+- sentence_length_buckets（short / medium / long，含 evidence_refs）
+- tone_tag_stats（来自 active speech_samples.tone_tags，含 evidence_refs）
+- recommended_expression_stats（来自 active speech_samples.recommended_phrases 和 merchant_tone_profiles.recommended_expressions，含 evidence_refs）
+- forbidden_expression_reminders（来自 active speech_samples.forbidden_phrases 和 merchant_tone_profiles.forbidden_expressions，含 evidence_refs；只作表达提醒，不替代禁答规则或 Hooks）
+- applicable_scene_coverage（来自 active speech_samples.applicable_scene，含 evidence_refs）
+- sample_source_coverage（来自 active speech_samples.source_label，含 evidence_refs）
+- sample_type_coverage（来自 active speech_samples.sample_type，含 evidence_refs）
+- evidence_refs（resource_type / resource_id / field_name / label）
+- evidence_notes
+- style_reference_only（固定 true）
+- fact_source_allowed（固定 false）
+- training_used（固定 false）
+- vector_store_used（固定 false）
+- real_model_network_called（固定 false）
+- automatic_send_allowed（固定 false）
+- sent_replies_written（固定 false）
+- overrides_knowledge（固定 false）
+- overrides_safety_hooks（固定 false）
+- Phase 6.2 只允许作为 tenant-scoped deterministic/local read model 和工作台只读命中依据展示；不得注入 AI draft prompt，不得作为事实来源，不得覆盖 Phase 4 知识/商家变量，不得削弱 Phase 5 Hooks，不得训练、embedding、写向量库、调用真实模型/网络/外部 Hooks、写 sent_replies 或触发真实/自动发送
+
+### style_revision_insights 人工修改记录语气差异摘要 Read Model（Phase 6.3）
+- tenant_id
+- summary_status（style_revision_insights_available / no_review_decisions）
+- source_review_decision_count / edited_decision_count / accepted_decision_count / rejected_or_rewrite_count
+- common_replaced_expressions（来自当前租户 review_decisions 的 original_ai_text 与 human_final_text / edited_content deterministic token 差异，含 evidence_refs）
+- adopted_opening_patterns（来自 accept/edit human_final_text 句首模式，含 evidence_refs）
+- adopted_closing_patterns（来自 accept/edit human_final_text 句尾模式，含 evidence_refs）
+- rejection_rewrite_reason_summary（来自 reject/request_rewrite feedback_reason / rejection_reason / rewrite_reason / comment，含 evidence_refs）
+- edit_length_and_tone_deltas（每条 edit 的原文/人工最终文本长度、长度分桶、deterministic tone labels、source_decision_id、evidence_refs）
+- evidence_refs（resource_type=review_decisions / resource_id / field_name / label）
+- evidence_notes
+- style_reference_only（固定 true）
+- fact_source_allowed（固定 false）
+- training_used（固定 false）
+- vector_store_used（固定 false）
+- real_model_network_called（固定 false）
+- automatic_send_allowed（固定 false）
+- sent_replies_written（固定 false）
+- applied_to_speech_samples（固定 false）
+- overrides_knowledge（固定 false）
+- overrides_safety_hooks（固定 false）
+
+### style_learning_candidates 只读学习候选 Read Model（Phase 6.3）
+- candidate_id
+- tenant_id
+- candidate_type（style_sample_candidate / avoidance_note_candidate）
+- candidate_text（来自当前租户 review_decisions 的 human_final_text / edited_content 或拒绝、重写原因）
+- source_decision_ids（必须全部来自同租户 review_decisions）
+- evidence_refs（resource_type=review_decisions / resource_id / field_name / label）
+- status（固定 needs_human_review；不得自动 approved / applied）
+- style_reference_only（固定 true）
+- fact_source_allowed（固定 false）
+- training_used（固定 false）
+- vector_store_used（固定 false）
+- real_model_network_called（固定 false）
+- automatic_send_allowed（固定 false）
+- sent_replies_written（固定 false）
+- applied_to_speech_samples（固定 false）
+- Phase 6.3 只允许作为 tenant-scoped deterministic/local read model 和工作台只读候选摘要展示；只能读取 review_decisions，不得写入 speech_samples、merchant_tone_profiles、knowledge_items、rules、tenant_configs、model settings、messages 或 sent_replies；不得注入 AI draft prompt，不得作为事实来源，不得覆盖 Phase 4 知识/商家变量，不得削弱 Phase 5 Hooks，不得训练、embedding、写向量库、调用真实模型/网络/外部 Hooks 或触发真实/自动发送
+
+### style_application_context Mock AI 草稿语气应用上下文（Phase 6.4）
+- tenant_id
+- context_status（style_references_applied_to_mock_draft / no_style_references_available）
+- applied_opening（从当前租户推荐表达或安全 fallback 派生，只影响表达）
+- address_style / sentence_pattern / default_tone / persona_notes / punctuation_policy / emoji_policy
+- applied_style_references（resource_type / resource_id / field_name / label / usage_status / usage_reason / fact_source_allowed=false）
+- unused_style_references（resource_type / resource_id / field_name / label / usage_status / usage_reason / fact_source_allowed=false）
+- style_reference_summary（style_feature_summary_status / style_revision_insights_status / active_speech_sample_count / applied_reference_count / unused_reference_count）
+- application_notes（说明 style 只影响本地 Mock 草稿措辞，事实仍来自 Phase 4 context_sources 和商家变量，仍需人工确认）
+- human_review_required（固定 true）
+- automatic_send_allowed（固定 false）
+- sent_replies_written（固定 false）
+- training_used（固定 false）
+- vector_store_used（固定 false）
+- real_model_network_called（固定 false）
+- fact_source_allowed（固定 false）
+- overrides_knowledge（固定 false）
+- overrides_safety_hooks（固定 false）
+- style_reference_only（固定 true）
+- Phase 6.4 只允许作为 tenant-scoped deterministic/local Mock AI draft wording context；不得作为事实来源，不得写入 messages/sent_replies，不得自动发送，不得覆盖 Phase 4 知识/商家变量，不得削弱 Phase 5 Hooks，不得训练、embedding、写向量库、调用真实模型/网络/外部 Hooks，不得推进 Phase 6.5、Phase 7 或 Phase 2.20-2.55 冻结链路
+
+### ai_suggestions AI 建议表
+- id
+- tenant_id
+- conversation_id
+- message_id
+- prompt_context
+- suggested_reply
+- model_provider
+- model_name
+- confidence
+- risk_level
+- status
+- created_at
+- Phase 3.1 暂不单独持久化该表；AI 建议候选回复先写入 `reply_drafts`，并保留 provider metadata、prompt_context、context_sources、usage/audit
+
+### model_providers 模型供应商边界（Phase 3.1 本地 contract）
+- provider
+- model_name
+- provider_type（local_mock / future_real_provider）
+- deterministic（Phase 3.1 固定 true）
+- network_access（Phase 3.1 固定 false）
+- real_model_call（Phase 3.1 固定 false）
+- training_used（Phase 3.1 固定 false）
+- vector_store_used（Phase 3.1 固定 false）
+- hooks_called（Phase 3.1 固定 false）
+- platform_side_effects（Phase 3.1 固定 false）
+- disclaimer
+- Phase 3.1 只实现 deterministic local mock provider，不接 Doubao/OpenAI/API，不发起网络请求，不训练，不写向量库，不调用真实 Hooks，不发送平台消息
+
+### ai_reply_references AI 引用依据表
+- id
+- tenant_id
+- ai_suggestion_id
+- knowledge_item_id
+- relevance_score
+- quoted_text
+
+### hook_results Hooks 校验结果表
+- id
+- tenant_id
+- draft_id
+- conversation_id
+- ai_suggestion_id（兼容未来 ai_suggestions 表；Phase 5.1 主要关联 reply_drafts）
+- hook_name
+- status / safety_status
+- risk_level
+- reasons
+- block_reasons
+- risk_reasons
+- risk_categories
+- fact_check_status
+- fact_check_reasons
+- fact_risk_categories
+- unsupported_claims
+- conflicting_claims
+- missing_basis_reasons
+- fact_basis_context_source_ids
+- fact_checked_at / mock_fact_checked_at
+- prohibited_rule_status
+- prohibited_rule_reasons
+- matched_prohibited_rules
+- matched_rule_ids
+- prohibited_rule_categories
+- prohibited_rule_checked_at / mock_prohibited_rule_checked_at
+- risk_scene_status
+- risk_scene_level
+- risk_scene_reasons
+- matched_risk_scenes
+- risk_scene_categories
+- risk_scene_basis
+- risk_scene_checked_at / mock_risk_scene_checked_at
+- auto_reply_permission_status
+- auto_reply_permission_reasons
+- auto_reply_permission_sources
+- auto_reply_policy_snapshot
+- manual_priority_required
+- permission_checked_at / mock_permission_checked_at
+- handoff_required
+- handoff_reason_summary
+- handoff_reason_codes
+- handoff_reason_details
+- handoff_basis_context_source_ids
+- handoff_audit_snapshot
+- handoff_recorded_at / mock_handoff_recorded_at
+- requires_human_review
+- auto_send_allowed / automatic_send_allowed（Phase 5.1 固定 false）
+- basis / basis_context_source_ids（包含客户消息、conversation/customer context、knowledge context_sources ids）
+- checked_at / mock_checked_at
+- checked_by / checked_by_hook
+- human_review_prompt
+- platform_message_sent（固定 false）
+- platform_delivery_status（固定 not_sent）
+- mock_hooks_only（固定 true）
+- real_hooks_service_called（固定 false）
+- real_model_network_called（固定 false）
+- doubao_api_called（固定 false）
+- vector_store_used（固定 false）
+
+### review_decisions 人工审核决策表
+- id
+- review_decision_id
+- tenant_id
+- draft_id
+- candidate_id
+- source_candidate_id
+- conversation_id
+- decision（accept / edit / reject / request_rewrite）
+- review_status
+- feedback_status
+- comment
+- feedback_reason
+- rejection_reason
+- rewrite_reason
+- edited_content
+- human_final_text
+- mock_manual_message_id（可选，关联 Phase 3.4 内部 staff/manual mock message）
+- reviewed_by_user_id
+- operator_user_id
+- original_ai_text
+- original_draft_content
+- original_draft_source
+- original_approval_status
+- created_at
+- platform_message_sent（固定 false）
+- platform_delivery_status（固定 not_sent）
+- sent_reply_created（固定 false）
+- channel_adapter_called（固定 false）
+- real_model_network_called（固定 false）
+- real_hooks_service_called（固定 false）
+- learning_applied（固定 false）
+- knowledge_updated（固定 false）
+
+### learning_proposals 待审核学习提案草案表
+- id
+- learning_proposal_id
+- tenant_id
+- proposal_type（style_tip / knowledge_gap / rule_suggestion）
+- title
+- summary
+- reason
+- source_decision_ids
+- source_sample_count
+- status（默认 pending_review，不允许自动 approved/applied）
+- review_status（默认 pending_review；approve_for_later 也不等于 applied）
+- last_proposal_review_id
+- review_comment
+- reviewed_by_user_id
+- reviewed_at
+- created_by_user_id
+- created_at
+
+### learning_proposal_reviews 学习提案人工审核记录表
+- id
+- proposal_review_id
+- tenant_id
+- learning_proposal_id
+- decision（approve_for_later / reject / needs_more_evidence）
+- comment
+- reviewed_by_user_id
+- created_at
+- applied（固定 false，本阶段不可生效）
+- knowledge_updated（固定 false）
+- speech_samples_updated（固定 false）
+- rules_updated（固定 false）
+- merchant_config_updated（固定 false）
+- model_settings_updated（固定 false）
+- platform_message_sent（固定 false）
+
+### change_previews 学习提案应用前变更预览表
+- id
+- change_preview_id
+- tenant_id
+- learning_proposal_id
+- proposal_type
+- target_type（knowledge_item / style_rule / merchant_rule）
+- target_label
+- proposed_change
+- impact_summary
+- impact_checks（affects_fact_knowledge / may_affect_auto_reply_scope / requires_second_review / insufficient_source_samples）
+- risk_flags
+- source_sample_count
+- source_decision_ids
+- preview_status
+- preview_boundary_label（只读预览，未生效）
+- created_by_user_id
+- created_at
+- 不包含 apply / apply_at / applied_by 等生效字段
+
+### learning_proposal_apply_requests 学习提案应用请求与最终确认闸门表
+- id
+- apply_request_id
+- tenant_id
+- learning_proposal_id
+- change_preview_id
+- requested_by
+- request_status（pending_final_confirmation / confirmed_for_later_execution / cancelled / blocked）
+- confirmation_required
+- confirmation_summary
+- risk_acknowledgement
+- final_confirmation_decision_id
+- confirmation_decision_recorded
+- audit_lock
+- source_proposal_title
+- preview_target_type
+- preview_target_label
+- impact_check_summary
+- final_confirmation_boundary_label（最终确认闸门记录，未生效）
+- created_at
+- updated_at
+- 不包含 applied_at / applied_by / activated_at / activated_by / synced_at / synced_by 等生效字段
+
+### learning_proposal_confirmation_decisions 学习提案最终确认决策与审计锁表
+- id
+- confirmation_decision_id
+- tenant_id
+- apply_request_id
+- learning_proposal_id
+- change_preview_id
+- decision（confirm_for_later_execution / cancel_request / block_request）
+- decided_by
+- decision_reason
+- risk_acknowledged
+- audit_lock（只表示未来执行前必须重新核验 tenant/proposal/preview/request/decision/risk 链路）
+- created_at
+- 不包含 applied_at / applied_by / activated_at / activated_by / synced_at / synced_by / live_at 等生效字段
+
+### learning_evidence_packages 学习链路证据包与审计时间线 Read Model
+- evidence_package_id
+- tenant_id
+- learning_proposal_id
+- chain_status（draft_only / reviewed / previewed / requested / confirmed_for_later_execution / blocked / cancelled / incomplete）
+- chain_steps（feedback_samples / learning_proposal / human_proposal_review / change_preview / apply_request_gate / confirmation_decision / audit_lock）
+- evidence_refs（feedback_sample_ids / review_decision_ids / proposal_review_id / change_preview_id / apply_request_id / confirmation_decision_id）
+- missing_steps（original_feedback_source / human_review / change_preview / apply_request / confirmation_decision / audit_lock）
+- risk_summary（risk_flags / impact_checks / risk_acknowledgement_required / risk_acknowledged / has_unconfirmed_risk / blocked / cancelled）
+- audit_lock_summary（has_audit_lock / status / decision / requires_chain_verification / label）
+- generated_at
+- read_model_only（固定 true）
+- 不包含 applied_at / applied_by / activated_at / synced_at / live_at 等生效字段
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+
+### learning_acceptance_snapshots 学习链路验收快照与只读交付检查 Read Model
+- acceptance_snapshot_id
+- tenant_id
+- snapshot_status（ready_for_internal_review / needs_more_evidence / blocked_by_risk / incomplete）
+- checklist_items（traceable_feedback_source / human_review_recorded / change_preview_recorded / final_confirmation_gate_recorded / audit_lock_recorded / no_blocked_cancelled_or_missing_evidence / read_only_no_effective_delivery）
+- summary_counts（evidence_package_count / evidence_package_status_counts / complete_learning_chain_count / missing_preview_count / missing_apply_request_count / missing_confirmation_decision_count / missing_audit_lock_count / blocked_count / cancelled_count / high_risk_count / risk_not_acknowledged_count / coverage counts）
+- risk_items（missing evidence / blocked chain / cancelled chain / high risk flags / risk not acknowledged）
+- handoff_notes
+- generated_at
+- read_model_only（固定 true）
+- 不包含 applied_at / applied_by / activated_at / synced_at / live_at 等生效字段
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、平台同步、真实模型调用、训练任务、向量库写入或外部 Hooks
+
+### learning_delivery_report_previews 学习链路交付报告草案与脱敏预览 Read Model
+- delivery_report_preview_id
+- tenant_id
+- report_status（preview_ready / needs_more_evidence / blocked_by_risk / incomplete）
+- source_snapshot_id
+- report_sections（项目阶段摘要 / 学习链路完整性摘要 / 通过检查项摘要 / 未通过检查项摘要 / 风险项摘要 / 审计锁与人工门禁说明 / 未生效边界说明）
+- redaction_summary（redacted_fields / redaction_checks / unsafe_terms_found / checked_field_count / local_deterministic_only）
+- risk_disclaimer
+- handoff_summary
+- generated_at
+- read_model_only（固定 true）
+- 不包含 exported_at / sent_at / delivered_at / applied_at / applied_by / activated_at / synced_at / live_at 等已导出、已发送、已生效字段
+- 不提供 export / download / send 字段、按钮、API 或点击逻辑
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入或外部 Hooks
+
+### report_export_requests 交付报告导出请求与人工审批闸门表
+- report_export_request_id
+- tenant_id
+- delivery_report_preview_id
+- requested_by
+- request_status（pending_approval / approved_for_later_export / rejected / blocked_by_risk）
+- requested_format（pdf_candidate / docx_candidate / html_candidate）
+- request_reason
+- approval_required
+- approval_decision（approve / reject / block / 空值）
+- approved_by
+- approval_reason
+- risk_acknowledged
+- source_report_status（preview_ready / needs_more_evidence / blocked_by_risk / incomplete）
+- risk_summary（required / reasons / label）
+- gate_boundary_label（人工审批闸门说明，批准不等于已导出）
+- created_at
+- updated_at
+- 不包含 exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at 等已导出、已下载、已发送、已生效字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API 或点击逻辑
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入或外部 Hooks
+
+### report_export_plans 交付报告导出执行计划与产物清单预览 Read Model
+- export_plan_id
+- tenant_id
+- report_export_request_id
+- delivery_report_preview_id
+- plan_status（plan_ready / waiting_for_approval / blocked_by_risk / incomplete）
+- planned_format（pdf_candidate / docx_candidate / html_candidate，仅来自 request 的候选格式标签）
+- planned_filename（候选文件名字符串，不代表真实文件）
+- artifact_manifest_preview（artifact_type / candidate_name / source_report_preview_id / redaction_required / would_include_sections / not_generated_reason / manifest_preview_only）
+- redaction_check_summary（status / checked_field_count / redacted_fields / unsafe_terms_found / local_deterministic_only）
+- risk_items（risk_key / severity / detail）
+- generated_at
+- read_model_only（固定 true）
+- 不包含 exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at 等已导出、已下载、已发送、已生效字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API 或点击逻辑
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入或外部 Hooks
+
+### report_export_plan_confirmations 导出计划最终确认与不可执行保护表
+- export_plan_confirmation_id
+- tenant_id
+- export_plan_id
+- report_export_request_id
+- decision（confirm_for_later_generation / cancel_generation / block_generation）
+- decided_by
+- decision_reason
+- risk_acknowledged
+- execution_lock（只表示未来真实导出前必须重新核验 tenant / plan / request / redaction / manifest / decision / risk 链路）
+- plan_status_at_decision
+- redaction_check_status_at_decision
+- manifest_preview_item_count
+- blocking_reasons_at_decision
+- created_at
+- final_confirmation_gate_only（固定 true）
+- executable_now（固定 false）
+- file_generation_started（固定 false）
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at 等已生成、已导出、已下载、已发送、已生效字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API 或点击逻辑
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入或外部 Hooks
+
+### report_export_audit_evidence_packages 交付报告导出审计证据包与执行前复核清单 Read Model
+- export_audit_evidence_package_id
+- tenant_id
+- report_preview_id
+- report_export_request_id
+- export_plan_id
+- export_plan_confirmation_id
+- package_status（ready_for_pre_execution_review / waiting_for_confirmation / blocked_by_risk / incomplete_evidence）
+- evidence_steps（delivery_report_preview / report_export_request / export_plan / export_plan_confirmation，每步展示 status / actor / reason / risk_acknowledged / execution_lock / reference_id）
+- missing_steps（delivery_report_preview / report_export_request / export_plan / export_plan_confirmation）
+- risk_items（risk_key / severity / detail / source_step）
+- pre_execution_checklist（tenant_permission_scope / delivery_report_preview_review / export_request_approval / artifact_manifest_preview_review / redaction_review / risk_acknowledgement / final_confirmation_gate / customer_delivery_method_review / future_execution_recheck，每项 check_status / can_trigger_execution=false）
+- created_at
+- read_model_only（固定 true）
+- executable_now（固定 false）
+- file_generation_started（固定 false）
+- no_real_export_actions_available（固定 true）
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at 等已生成、已导出、已下载、已发送、已生效字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API 或点击逻辑
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入或外部 Hooks
+
+### report_export_execution_preflights 交付报告导出执行预检与失败原因视图 Read Model
+- export_execution_preflight_id
+- tenant_id
+- export_audit_evidence_package_id
+- preflight_status（preflight_ready_for_future_execution / waiting_for_pre_execution_review / blocked_by_risk / incomplete_evidence）
+- checked_steps（export_audit_evidence_package / delivery_report_preview / report_export_request / export_plan / export_plan_confirmation / pre_execution_checklist 项，每步展示 check_status / source_status / reference_id / detail / can_trigger_execution=false）
+- failure_reasons（reason_key / severity / detail / source_step）
+- manual_actions_required（action_key / action_status / detail / can_trigger_execution=false）
+- blocking_risk_items（risk_key / severity / detail / source_step）
+- created_at
+- read_model_only（固定 true）
+- executable_now（固定 false）
+- file_generation_started（固定 false）
+- no_real_export_actions_available（固定 true）
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at 等已生成、已导出、已下载、已发送、已生效字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径或下载地址
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入或外部 Hooks
+
+### report_export_execution_requests 交付报告导出执行申请占位与二次人工授权闸门表
+- export_execution_request_id
+- tenant_id
+- export_execution_preflight_id
+- request_status（requested_for_future_execution / waiting_for_second_authorization / blocked_before_execution / cancelled_before_execution）
+- requested_by
+- request_reason
+- second_authorization_required
+- authorization_status（second_authorization_pending / second_authorization_not_required_yet_future_recheck_required / blocked_before_authorization / cancelled_before_authorization）
+- execution_lock（只表示未来真实导出前必须重新核验 tenant / preflight / request / second authorization / risk 链路）
+- blocking_reasons（reason_key / severity / detail / source_step）
+- preflight_status_at_request
+- created_at
+- execution_request_placeholder_only（固定 true）
+- executable_now（固定 false）
+- file_generation_started（固定 false）
+- export_job_created（固定 false）
+- queue_record_created（固定 false）
+- worker_started（固定 false）
+- no_real_export_actions_available（固定 true）
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等已生成、已导出、已下载、已发送、已生效、已排队或已完成字段
+- 不提供 job id、真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径或下载地址
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### report_export_execution_authorizations 导出执行申请二次人工授权决策与执行锁审计表
+- export_execution_authorization_id
+- tenant_id
+- export_execution_request_id
+- authorization_decision（authorize_for_future_execution / reject_future_execution / block_before_execution / revoke_future_execution_authorization）
+- authorized_by
+- authorization_reason
+- risk_acknowledged
+- execution_lock（只表示未来真实导出前必须重新核验 tenant / preflight / request / authorization / risk / execution environment 链路）
+- blocking_reasons（reason_key / severity / detail / source_step）
+- request_status_at_decision
+- authorization_status_at_decision
+- created_at
+- authorization_gate_only（固定 true）
+- executable_now（固定 false）
+- file_generation_started（固定 false）
+- export_job_created（固定 false）
+- queue_record_created（固定 false）
+- worker_started（固定 false）
+- no_real_export_actions_available（固定 true）
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等已生成、已导出、已下载、已发送、已生效、已排队或已完成字段
+- 不提供 job id、真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径或下载地址
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### report_export_authorization_evidence_snapshots 导出授权链路证据包与最终只读验收快照 Read Model
+- export_authorization_evidence_snapshot_id
+- tenant_id
+- report_preview_id
+- report_export_request_id
+- export_plan_id
+- export_plan_confirmation_id
+- export_audit_evidence_package_id
+- export_execution_preflight_id
+- export_execution_request_id
+- export_execution_authorization_id
+- snapshot_status（ready_for_internal_final_review / waiting_for_authorization / blocked_by_risk / incomplete_evidence）
+- evidence_steps（delivery_report_preview / report_export_request / export_plan / export_plan_confirmation / export_audit_evidence_package / export_execution_preflight / export_execution_request / export_execution_authorization，每步展示 status / actor / reason / risk_acknowledged / execution_lock / reference_id）
+- missing_steps（delivery_report_preview / report_export_request / export_plan / export_plan_confirmation / export_audit_evidence_package / export_execution_preflight / export_execution_request / export_execution_authorization）
+- risk_items（risk_key / severity / detail / source_step）
+- final_readiness_checks（tenant_permission_scope / report_preview_ready / export_request_approved / export_plan_ready / export_plan_confirmation_lock / export_audit_evidence_package_ready / export_execution_preflight_ready / execution_request_placeholder_lock / second_authorization_ready / no_real_execution_available / blocking_risk_review，每项 check_status / can_trigger_execution=false）
+- created_at
+- read_model_only（固定 true）
+- final_read_only_acceptance_only（固定 true）
+- executable_now（固定 false）
+- file_generation_started（固定 false）
+- export_job_created（固定 false）
+- queue_record_created（固定 false）
+- worker_started（固定 false）
+- no_real_export_actions_available（固定 true）
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等已生成、已导出、已下载、已发送、已生效、已排队或已完成字段
+- 不提供 job id、真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径或下载地址
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### report_export_handoff_overviews 最终验收快照交付总览与内部移交说明 Read Model
+- export_handoff_overview_id
+- tenant_id
+- export_authorization_evidence_snapshot_id
+- handoff_status（ready_for_internal_handoff_review / waiting_for_final_snapshot / blocked_by_risk / incomplete_handoff_evidence）
+- handoff_sections（snapshot_summary / evidence_steps / missing_steps / risk_items / final_readiness_checks / non_execution_boundary，每项展示 section_status / summary / items / can_trigger_execution=false）
+- operator_notes（note_key / detail / can_trigger_execution=false）
+- merchant_visible_summary（summary_text / snapshot_status / handoff_status / evidence_step_count / missing_step_count / risk_item_count / executable_now=false）
+- internal_actions_required（action_key / action_status / detail / source_step / can_trigger_execution=false）
+- risk_summary（status / risk_count / high_risk_count / items / executable_now=false）
+- created_at
+- read_model_only（固定 true）
+- handoff_overview_only（固定 true）
+- executable_now（固定 false）
+- file_generation_started（固定 false）
+- export_job_created（固定 false）
+- queue_record_created（固定 false）
+- worker_started（固定 false）
+- no_real_export_actions_available（固定 true）
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等已生成、已导出、已下载、已发送、已生效、已排队或已完成字段
+- 不提供 job id、真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径或下载地址
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### report_export_handoff_confirmations 交付总览确认记录与不可交付保护表
+- export_handoff_confirmation_id
+- tenant_id
+- export_handoff_overview_id
+- confirmation_decision（confirm_for_future_delivery_review / return_for_revision / block_before_delivery / cancel_before_delivery）
+- confirmed_by
+- confirmation_reason
+- merchant_summary_acknowledged
+- risk_acknowledged
+- delivery_lock（只表示未来真实交付前仍必须再次核验 tenant / handoff overview / final snapshot chain / merchant summary / risk / customer delivery method 链路）
+- blocking_or_return_reasons（reason_key / severity / detail / source_step）
+- handoff_status_at_decision
+- source_snapshot_status_at_decision
+- created_at
+- confirmation_gate_only（固定 true）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- file_generation_started（固定 false）
+- export_job_created（固定 false）
+- queue_record_created（固定 false）
+- worker_started（固定 false）
+- no_real_export_actions_available（固定 true）
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等已生成、已导出、已下载、已发送、已交付、已生效、已排队或已完成字段
+- 不提供 job id、真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径或下载地址
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不记录 delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_delivery_method_confirmations 客户交付方式确认占位与交付前复核说明表
+- customer_delivery_method_confirmation_id
+- tenant_id
+- export_handoff_confirmation_id
+- delivery_method_status（method_confirmed_for_future_review / waiting_for_customer_method_review / blocked_before_customer_delivery / cancelled_before_customer_delivery）
+- delivery_method_type（manual_review_required / offline_customer_contact / platform_delivery_later）
+- confirmed_by
+- confirmation_reason
+- customer_contact_reviewed
+- delivery_instructions_reviewed
+- delivery_lock（只表示未来真实交付前仍必须再次核验 tenant / handoff confirmation / customer contact / delivery instructions / delivery method / risk 链路）
+- waiting_or_blocking_reasons（reason_key / severity / detail / source_step）
+- source_handoff_confirmation_decision
+- source_handoff_overview_id
+- created_at
+- confirmation_placeholder_only（固定 true）
+- customer_delivery_method_placeholder_only（固定 true）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- file_generation_started（固定 false）
+- export_job_created（固定 false）
+- queue_record_created（固定 false）
+- worker_started（固定 false）
+- customer_delivery_task_created（固定 false）
+- no_real_export_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等已生成、已导出、已下载、已发送、已交付、已生效、已排队或已完成字段
+- 不提供 job id、真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不记录 delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_delivery_method_evidence_packages 客户交付方式复核证据包与不可发送检查 Read Model
+- customer_delivery_method_evidence_package_id
+- tenant_id
+- customer_delivery_method_confirmation_id
+- export_handoff_confirmation_id
+- package_status（ready_for_presend_review / waiting_for_delivery_method / blocked_by_risk / incomplete_evidence）
+- evidence_steps（export_handoff_confirmation / handoff_delivery_lock / customer_delivery_method_confirmation / customer_contact_and_instructions_review / non_sendable_boundary，每步展示 status / reference_id / actor / detail / ready / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- missing_steps（export_handoff_confirmation / customer_delivery_method_confirmation / visible_handoff_confirmation_link / ready_handoff_overview_chain / customer_delivery_method_delivery_lock / customer_contact_review / delivery_instructions_review）
+- risk_items（risk_key / severity / detail / source_step）
+- pre_send_checks（tenant_permission_scope / delivery_method_confirmation / upstream_delivery_chain / risk_review / non_sendable_boundary，每项 check_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- created_at
+- read_model_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_delivery_actions_available（固定 true）
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等已生成、已导出、已下载、已发送、已交付、已生效、已排队或已完成字段
+- 不提供 job id、真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不记录 delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### pre_send_review_confirmations 发送前复核确认记录与不可发送锁表
+- pre_send_review_confirmation_id
+- tenant_id
+- customer_delivery_method_evidence_package_id
+- decision（confirm_for_future_presend_review / return_for_missing_evidence / block_presend_review / cancel_presend_review）
+- status（confirmed_for_future_presend_review / returned_for_missing_evidence / blocked_for_presend_review / cancelled_for_presend_review）
+- reviewer_user_id
+- reason
+- risk_acknowledged
+- lock_state（locked / status / decision / source_package_status / risk_acknowledged / blocking_reason_count / requires_tenant_package_risk_and_send_boundary_recheck / label）
+- blocking_reasons（reason_key / severity / detail / source_step）
+- source_package_status
+- source_missing_step_count
+- source_risk_item_count
+- created_at
+- gate_record_only（固定 true）
+- pre_send_review_gate_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只有当前租户可见且 package_status=ready_for_presend_review、missing_steps 为空、risk_items 为空、必需 pre_send_checks 满足、risk_acknowledged=true、lock_state 存在的证据包可以记录 confirm_for_future_presend_review
+- waiting_for_delivery_method / incomplete_evidence / blocked_by_risk 的证据包不能确认，只能 return_for_missing_evidence、block_presend_review 或 cancel_presend_review
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等已生成、已导出、已下载、已发送、已交付、已生效、已排队或已完成字段
+- 不提供 job id、真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### pre_send_review_evidence_packages 发送前复核确认链路证据包与不可发送预检视图 Read Model
+- pre_send_review_evidence_package_id
+- tenant_id
+- pre_send_review_confirmation_id
+- customer_delivery_method_evidence_package_id
+- package_status（ready_for_internal_presend_review / waiting_for_presend_confirmation / blocked_by_presend_risk / incomplete_presend_evidence）
+- evidence_steps（customer_delivery_method_evidence_package / pre_send_review_confirmation / pre_send_review_risk_acknowledgement / pre_send_review_lock / non_sendable_preflight_boundary，每步展示 status / reference_id / actor / detail / ready / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- missing_steps（customer_delivery_method_evidence_package / ready_customer_delivery_method_evidence_package / source_package:* / pre_send_review_confirmation / visible_pre_send_confirmation_source_package / pre_send_review_lock）
+- risk_items（risk_key / severity / detail / source_step）
+- pre_send_preflight_checks（tenant_permission_scope / customer_delivery_method_evidence_package / pre_send_review_confirmation_gate / risk_and_lock_review / non_sendable_boundary，每项 check_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- created_at
+- read_model_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_delivery_actions_available（固定 true）
+- 完整 Phase 2.31 证据包 + Phase 2.32 确认 gate 可以显示 ready_for_internal_presend_review，但仍不可发送、不可交付、不可执行
+- 缺少 Phase 2.32 确认、缺少 Phase 2.31 证据、return/block/cancel、风险未确认、锁缺失等情况只输出 missing_steps / risk_items / pre_send_preflight_checks，不补写替代记录
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等已生成、已导出、已下载、已发送、已交付、已生效、已排队或已完成字段
+- 不提供 job id、真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_send_requests 客户发送申请占位与最终人工授权闸门表
+- customer_send_request_id
+- tenant_id
+- pre_send_review_evidence_package_id
+- request_status（pending_final_send_authorization / returned_for_presend_evidence / blocked_before_customer_send / cancelled_before_customer_send）
+- requested_by
+- request_reason
+- recipient_reviewed
+- message_preview_reviewed
+- risk_acknowledged
+- send_lock（只表示未来真实发送前必须重新核验 tenant / pre-send evidence package / recipient review / message preview / risk / final human authorization 链路）
+- blocking_reasons（reason_key / severity / detail / source_step）
+- source_package_status
+- source_missing_step_count
+- source_risk_item_count
+- source_preflight_check_count
+- created_at
+- customer_send_request_placeholder_only（固定 true）
+- final_human_authorization_required（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- 只有当前租户可见且 package_status=ready_for_internal_presend_review、missing_steps 为空、risk_items 为空、必需 pre_send_preflight_checks 满足、recipient_reviewed=true、message_preview_reviewed=true、risk_acknowledged=true、send_lock 存在的证据包可以创建 pending_final_send_authorization
+- waiting_for_presend_confirmation / incomplete_presend_evidence / blocked_by_presend_risk 的证据包不能创建 pending final send authorization，只能记录 returned_for_presend_evidence、blocked_before_customer_send 或 cancelled_before_customer_send 占位状态
+- 风险未确认、send lock 缺失、收件人/消息预览未复核或上游证据链缺口必须阻断 pending 授权申请
+- 即使 request_status=pending_final_send_authorization，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false，不能创建 message、job、task、queue、platform request、附件、链接或真实发送记录
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at / message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url 等已生成、已导出、已下载、已发送、已交付、已同步、已生效、已排队、已执行或真实交付字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_send_authorization_decisions 客户发送最终授权决策与不可发送审计锁表
+- customer_send_authorization_decision_id
+- tenant_id
+- customer_send_request_id
+- decision（authorize_for_future_customer_send / reject_customer_send_request / block_customer_send_request / revoke_customer_send_authorization）
+- authorization_status（authorized_for_future_customer_send / rejected_before_customer_send / blocked_before_customer_send / revoked_before_customer_send）
+- authorized_by
+- decision_reason
+- risk_acknowledged
+- audit_lock（只表示未来真实发送前必须重新核验 tenant / customer send request / pre-send evidence / recipient review / message preview / risk / authorization decision / send lock / execution environment 链路）
+- send_lock（来源申请 send lock 的不可发送快照，只表示未来真实发送前必须再次复核）
+- blocking_reasons（reason_key / severity / detail / source_step）
+- request_status_at_decision
+- source_pre_send_review_evidence_package_id
+- source_request_recipient_reviewed
+- source_request_message_preview_reviewed
+- source_request_risk_acknowledged
+- created_at
+- authorization_gate_only（固定 true）
+- customer_send_authorization_decision_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- 只有当前租户可见且 request_status=pending_final_send_authorization、收件人已复核、消息预览已复核、风险已确认、audit lock 存在、send lock 存在、blocking_reasons 为空且上游 pre-send evidence 链路完整的申请可以记录 authorize_for_future_customer_send
+- returned_for_presend_evidence / blocked_before_customer_send / cancelled_before_customer_send 的 customer send request 不能授权，只能记录 reject_customer_send_request、block_customer_send_request 或 revoke_customer_send_authorization
+- 风险未确认、audit lock 缺失、send lock 缺失、收件人/消息预览未复核或上游证据链缺口必须阻断授权
+- 即使 authorization_status=authorized_for_future_customer_send，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false，不能创建 message、job、task、queue、platform request、附件、链接或真实发送记录
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at / message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url 等已生成、已导出、已下载、已发送、已交付、已同步、已生效、已排队、已执行或真实交付字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_send_authorization_snapshots 客户发送授权链路证据包与最终只读发送验收快照 Read Model
+- customer_send_authorization_snapshot_id
+- tenant_id
+- customer_send_authorization_decision_id
+- customer_send_request_id
+- pre_send_review_evidence_package_id
+- snapshot_status（ready_for_internal_customer_send_review / waiting_for_customer_send_authorization / blocked_by_customer_send_risk / incomplete_customer_send_evidence）
+- evidence_steps（pre_send_review_evidence_package / customer_send_request / customer_send_authorization_decision / audit_lock / send_lock / non_sendable_final_snapshot_boundary，每步展示 status / reference_id / actor / detail / ready / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- missing_steps（pre_send_review_evidence_package / ready_pre_send_review_evidence_package / source_pre_send_package:* / customer_send_request / visible_customer_send_request_source_package / customer_send_authorization_decision / visible_customer_send_authorization_source_request / customer_send_authorization_audit_lock / customer_send_send_lock）
+- risk_items（risk_key / severity / detail / source_step）
+- final_send_checks（tenant_permission_scope / pre_send_review_evidence_package / customer_send_request_gate / customer_send_authorization_gate / audit_and_send_locks / risk_and_missing_evidence_review / non_sendable_final_acceptance_boundary，每项 check_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- audit_lock_summary（locked / status / requires_future_real_send_recheck / label）
+- send_lock_summary（locked / status / requires_future_real_send_recheck / label）
+- created_at
+- read_model_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- 完整 Phase 2.33 + Phase 2.34 + Phase 2.35 授权链路可以显示 ready_for_internal_customer_send_review，但仍不可发送、不可交付、不可执行
+- 缺少 Phase 2.35 授权、缺少 Phase 2.34 申请、缺少 Phase 2.33 预检证据、reject/block/revoke、风险未确认、audit lock 缺失或 send lock 缺失，只能输出 missing_steps / risk_items / final_send_checks，不补写替代记录
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at / message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url 等已生成、已导出、已下载、已发送、已交付、已同步、已生效、已排队、已执行或真实交付字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_send_handoff_overviews 客户发送最终只读总览与内部移交说明 Read Model
+- customer_send_handoff_overview_id
+- tenant_id
+- customer_send_authorization_snapshot_id
+- overview_status（ready_for_internal_customer_send_handoff / waiting_for_customer_send_snapshot / blocked_by_customer_send_risk / incomplete_customer_send_handoff）
+- merchant_visible_summary（summary_text / customer_send_authorization_snapshot_status / overview_status / evidence_step_count / missing_step_count / risk_item_count / sendable_now=false / deliverable_now=false / executable_now=false）
+- handoff_sections（overview_status / send_evidence / missing_evidence / risk_summary / final_send_readiness / non_send_boundary，每区块展示 section_status / summary / items / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- internal_followup_actions（action_key / action_status / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- risk_summary（status / risk_count / high_risk_count / missing_step_count / items / sendable_now=false / deliverable_now=false / executable_now=false）
+- final_send_readiness（status / source_snapshot_status / check_count / non_ready_check_count / audit_lock_ready / send_lock_ready / sendable_now=false / deliverable_now=false / executable_now=false / detail）
+- created_at
+- read_model_only（固定 true）
+- handoff_overview_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 完整 Phase 2.36 快照可以显示 ready_for_internal_customer_send_handoff，但仍不可发送、不可交付、不可执行
+- 缺少 Phase 2.36 快照、快照 waiting/incomplete/blocked、风险未确认、audit lock 缺失或 send lock 缺失，只能输出 handoff_sections / internal_followup_actions / risk_summary / final_send_readiness，不补写替代记录
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at / message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url 等已生成、已导出、已下载、已发送、已交付、已同步、已生效、已排队、已执行或真实交付字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_send_handoff_confirmations 客户发送总览确认记录与不可发送保护表
+- customer_send_handoff_confirmation_id
+- tenant_id
+- customer_send_handoff_overview_id
+- customer_send_authorization_snapshot_id
+- decision（confirm_for_future_customer_send_review / return_customer_send_handoff / block_customer_send_handoff / cancel_customer_send_handoff）
+- confirmation_status（confirmed_for_future_customer_send_review / returned_for_customer_send_handoff / blocked_for_customer_send_handoff / cancelled_for_customer_send_handoff）
+- confirmed_by
+- confirmation_reason
+- risk_acknowledged
+- handoff_lock（locked / status / decision / confirmation_status / source_overview_status / risk_acknowledged / send_lock_acknowledged / requires_tenant_overview_snapshot_risk_handoff_recheck / label）
+- send_lock（locked / status / decision / confirmation_status / source_overview_status / requires_future_real_send_recheck / label）
+- blocking_or_return_reasons（reason_key / severity / detail / source_step）
+- overview_status_at_decision
+- source_snapshot_status_at_decision
+- source_overview_risk_count
+- created_at
+- confirmation_gate_only（固定 true）
+- customer_send_handoff_confirmation_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只有当前租户可见且 overview_status=ready_for_internal_customer_send_handoff、风险已确认、handoff lock 存在、send lock 存在、上游 audit lock 存在、无风险项且证据链完整的 overview 可以记录 confirm_for_future_customer_send_review
+- waiting_for_customer_send_snapshot / incomplete_customer_send_handoff / blocked_by_customer_send_risk 的 overview 不能确认，只能记录 return_customer_send_handoff / block_customer_send_handoff / cancel_customer_send_handoff 门禁记录
+- 即使 confirmation_status=confirmed_for_future_customer_send_review，也仍不可发送、不可交付、不可执行
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at / message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url 等已生成、已导出、已下载、已发送、已交付、已同步、已生效、已排队、已执行或真实交付字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_send_handoff_evidence_packages 客户发送总览确认链路证据包与最终不可发送复核清单 Read Model
+- customer_send_handoff_evidence_package_id
+- tenant_id
+- customer_send_handoff_confirmation_id
+- customer_send_handoff_overview_id
+- customer_send_authorization_snapshot_id
+- package_status（ready_for_final_customer_send_review / waiting_for_customer_send_handoff_confirmation / blocked_by_final_customer_send_risk / incomplete_customer_send_handoff_evidence）
+- evidence_steps（customer_send_authorization_snapshot / customer_send_handoff_overview / customer_send_handoff_confirmation / handoff_lock / send_lock / non_sendable_final_review_boundary，每步 status / reference_id / actor / detail / ready / can_trigger_send=false）
+- missing_steps（customer_send_authorization_snapshot / ready_customer_send_authorization_snapshot / customer_send_handoff_overview / ready_customer_send_handoff_overview / customer_send_handoff_confirmation / visible_customer_send_handoff_confirmation_source / customer_send_handoff_lock / customer_send_handoff_send_lock / customer_send_authorization_audit_lock）
+- risk_items（risk_key / severity / detail / source_step / can_trigger_send=false）
+- final_no_send_checks（tenant_permission_scope / phase_2_36_snapshot / phase_2_37_handoff_overview / phase_2_38_handoff_confirmation / risk_acknowledgement_and_locks / risk_and_missing_evidence_review / final_non_sendable_boundary，每项 check_status / detail / can_trigger_send=false）
+- audit_lock_summary（upstream_audit_lock_locked / handoff_lock_locked / send_lock_locked / confirmation_status / requires_future_real_send_recheck / label）
+- created_at
+- read_model_only（固定 true）
+- customer_send_handoff_evidence_package_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 完整 Phase 2.36 + Phase 2.37 + Phase 2.38 确认链路可以显示 ready_for_final_customer_send_review，但仍不可发送、不可交付、不可执行
+- 缺少 Phase 2.38 确认、缺少 Phase 2.37 overview、缺少 Phase 2.36 snapshot、return/block/cancel、风险未确认、audit lock 缺失、handoff lock 缺失或 send lock 缺失，只能输出 missing_steps / risk_items / final_no_send_checks，不补写替代记录
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at / message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url 等已生成、已导出、已下载、已发送、已交付、已同步、已生效、已排队、已执行或真实交付字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_send_execution_preflights 客户发送最终执行预检与失败原因视图 Read Model
+- customer_send_execution_preflight_id
+- tenant_id
+- customer_send_handoff_evidence_package_id
+- preflight_status（ready_for_future_customer_send_execution / waiting_for_final_customer_send_review / blocked_before_customer_send_execution / incomplete_customer_send_preflight）
+- failure_reasons（reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- manual_actions（action_key / action_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- risk_items（risk_key 或 reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- preflight_checks（customer_send_handoff_evidence_package / evidence steps / final_no_send_checks，每项 check_key / check_status / source_status / reference_id / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- send_lock_summary（upstream_audit_lock_locked / handoff_lock_locked / send_lock_locked / confirmation_status / requires_future_real_send_recheck / label）
+- created_at
+- read_model_only（固定 true）
+- customer_send_execution_preflight_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 完整 Phase 2.39 package 可以显示 ready_for_future_customer_send_execution，但仍不可发送、不可交付、不可执行
+- Phase 2.39 package 为 waiting/incomplete/blocked、风险未确认、handoff lock 缺失或 send lock 缺失，只能输出 failure_reasons / manual_actions / risk_items / preflight_checks / send_lock_summary，不补写替代记录
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at / message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url 等已生成、已导出、已下载、已发送、已交付、已同步、已生效、已排队、已执行或真实交付字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_send_execution_requests 客户发送执行申请占位与二次人工授权闸门表
+- customer_send_execution_request_id
+- tenant_id
+- customer_send_execution_preflight_id
+- request_status（pending_second_send_authorization / returned_for_customer_send_preflight / blocked_before_customer_send_execution / cancelled_before_customer_send_execution）
+- requested_by
+- request_reason
+- second_authorization_required
+- risk_acknowledged
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / preflight / request / second authorization / risk / execution boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / preflight / request / authorization / send boundary 链路）
+- blocking_reasons（reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- preflight_status_at_request
+- source_failure_reason_count
+- source_risk_item_count
+- source_preflight_check_count
+- created_at
+- customer_send_execution_request_placeholder_only（固定 true）
+- second_human_send_authorization_required（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只有同租户可见且 preflight_status=ready_for_future_customer_send_execution、风险已确认、execution lock 存在、send lock 存在、failure_reasons 为空、risk_items 为空、preflight_checks 满足的 Phase 2.40 preflight 可以创建 pending_second_send_authorization
+- waiting_for_final_customer_send_review / incomplete_customer_send_preflight / blocked_before_customer_send_execution 的 preflight 不能创建 pending 二次授权申请，只能记录 returned / blocked / cancelled 门禁占位
+- 风险未确认、execution lock 缺失、send lock 缺失或上游证据链缺口必须阻断 pending second authorization
+- 即使 request_status=pending_second_send_authorization，也仍不可发送、不可交付、不可执行
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at / message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url 等已生成、已导出、已下载、已发送、已交付、已同步、已生效、已排队、已执行或真实交付字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_send_execution_authorization_decisions 客户发送执行二次授权决策与执行锁审计表
+- customer_send_execution_authorization_id
+- tenant_id
+- customer_send_execution_request_id
+- decision（authorize_for_future_customer_send_execution / reject_customer_send_execution_request / block_customer_send_execution_request / revoke_customer_send_execution_authorization）
+- authorization_status（authorized_for_future_customer_send_execution / rejected_before_customer_send_execution / blocked_before_customer_send_execution / revoked_before_customer_send_execution）
+- authorized_by
+- decision_reason
+- risk_acknowledged
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / preflight / request / second authorization / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / preflight / request / second authorization / send boundary 链路）
+- blocking_reasons（reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- request_status_at_decision
+- source_customer_send_execution_preflight_id
+- source_request_risk_acknowledged
+- source_request_execution_lock_recorded
+- source_request_send_lock_recorded
+- created_at
+- customer_send_execution_authorization_decision_only（固定 true）
+- authorization_gate_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只有同租户可见且 request_status=pending_second_send_authorization、风险已确认、execution lock 存在、send lock 存在、来源 Phase 2.40 preflight 仍 ready、blocking_reasons 为空且上游证据链完整的 Phase 2.41 request 可以记录 authorize_for_future_customer_send_execution
+- returned_for_customer_send_preflight / blocked_before_customer_send_execution / cancelled_before_customer_send_execution，以及来源 waiting / incomplete / blocked 链路不能授权，只能记录 reject / block / revoke 门禁审计决策
+- 风险未确认、execution lock 缺失、send lock 缺失或上游证据链缺口必须阻断 authorize_for_future_customer_send_execution
+- 即使 authorization_status=authorized_for_future_customer_send_execution，也仍不可发送、不可交付、不可执行
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at / message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url 等已生成、已导出、已下载、已发送、已交付、已同步、已生效、已排队、已执行或真实交付字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_send_execution_authorization_evidence_packages 客户发送执行授权链路证据包与最终只读执行验收快照 Read Model
+- customer_send_execution_authorization_evidence_package_id
+- tenant_id
+- customer_send_execution_preflight_id
+- customer_send_execution_request_id
+- customer_send_execution_authorization_id
+- snapshot_status（ready_for_internal_customer_send_execution_acceptance / waiting_for_customer_send_execution_authorization_chain / incomplete_customer_send_execution_authorization_chain / blocked_customer_send_execution_authorization_chain）
+- evidence_steps（customer_send_execution_preflight / customer_send_execution_request / customer_send_execution_authorization_decision / audit_lock / execution_lock / send_lock / non_executable_acceptance_boundary，每步展示 status / reference_id / actor / detail / ready / risk_acknowledged / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- missing_steps（customer_send_execution_preflight / customer_send_execution_request / customer_send_execution_authorization_decision / ready_customer_send_execution_preflight / visible source gaps / execution lock / send lock 等）
+- risk_items（risk_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- final_execution_checks（check_key / check_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- audit_lock（只读审计摘要，只表示授权链路和锁状态已被纳入未来复核要求，不代表真实执行授权可立即执行）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / preflight / request / authorization / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / preflight / request / authorization / send boundary 链路）
+- created_at
+- read_model_only（固定 true）
+- final_read_only_acceptance_only（固定 true）
+- customer_send_execution_authorization_evidence_package_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 完整且授权通过的 Phase 2.40 + Phase 2.41 + Phase 2.42 链路可以显示 ready_for_internal_customer_send_execution_acceptance，但仍不可发送、不可交付、不可执行
+- 缺少 preflight / request / authorization 任一环节时只能输出 waiting / incomplete 状态和 missing_steps，不补写替代记录
+- rejected / blocked / revoked / returned / cancelled / risk not acknowledged / missing locks / upstream gap 必须进入 blocked/risk 类状态，并输出 risk_items / final_execution_checks
+- 不包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at / message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url 等已生成、已导出、已下载、已发送、已交付、已同步、已生效、已排队、已执行或真实交付字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不写真实报告文件到磁盘，不生成 PDF/Word/Excel/HTML，不生成真实交付包、附件或客户可下载链接
+- 不发送客户、不创建交付任务、不创建消息、不记录 sent/delivered 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+
+### customer_send_execution_final_overviews 客户发送执行最终只读总览与内部移交说明 Read Model
+- customer_send_execution_final_overview_id
+- tenant_id
+- customer_send_execution_authorization_evidence_package_id
+- overview_status（ready_for_internal_customer_send_execution_handoff / waiting_for_customer_send_execution_acceptance_snapshot / incomplete_customer_send_execution_acceptance_snapshot / blocked_customer_send_execution_handoff）
+- handoff_status（ready_for_internal_handoff_discussion / waiting_for_acceptance_snapshot_review / incomplete_acceptance_snapshot_review / blocked_by_execution_risk）
+- execution_chain_summary（source_snapshot_status / overview_status / customer_send_execution_preflight_id / customer_send_execution_request_id / customer_send_execution_authorization_id / evidence_step_count / final_execution_check_count / audit_lock_locked / execution_lock_locked / send_lock_locked / sendable_now=false / deliverable_now=false / executable_now=false）
+- evidence_summary（source_package_visible / source_package_status / missing_step_count / risk_item_count / high_risk_count / ready_step_count / evidence_step_count / final_check_count / sendable_now=false / deliverable_now=false / executable_now=false）
+- missing_steps（沿用 Phase 2.43 missing_steps；缺失 Phase 2.43 快照时为 customer_send_execution_authorization_evidence_package）
+- risk_items（risk_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- internal_handoff_notes（note_key / note_status / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- final_readiness_checks（check_key / check_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- audit_lock（只读审计摘要，只表示 Phase 2.43 授权链路和锁状态已被纳入未来复核要求，不代表真实执行授权可立即执行）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / Phase 2.43 snapshot / preflight / request / authorization / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / Phase 2.43 snapshot / authorization / send boundary 链路）
+- non_executable_explanation（说明该总览不能发送、投递、执行、排队、下载、同步、生成文件、调用 AI、训练、写向量、调用 Hooks 或联系客户）
+- generated_at（仅表示只读视图生成时间，不代表真实发送、投递、排队、开始、完成或执行时间）
+- read_model_only（固定 true）
+- customer_send_execution_final_overview_only（固定 true）
+- internal_handoff_view_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 完整且 ready 的 Phase 2.43 快照可以显示 ready_for_internal_customer_send_execution_handoff，但仍不可发送、不可交付、不可执行
+- 缺少 Phase 2.43 快照或 Phase 2.43 waiting / incomplete 时只能输出 waiting / incomplete 状态和 missing_steps，不补写替代记录
+- Phase 2.43 blocked / risk / rejected / revoked / cancelled / risk not acknowledged / missing locks / upstream gap 必须进入 blocked/risk 类总览，并输出 risk_items / internal_handoff_notes / final_readiness_checks
+- 不包含 exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at / message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url 等已导出、已下载、已发送、已交付、已同步、已生效、已排队、已执行或真实交付字段
+- 不提供真实 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径、下载地址、附件或客户链接
+- 不创建确认记录、执行申请、发送任务、队列任务、下载地址、平台请求、消息或 sent/delivered 状态
+- 不补写或修复 Phase 2.43 证据包、验收快照、执行预检、执行申请或二次授权决策
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- 不开始 Phase 2.45
+
+### customer_send_execution_overview_confirmations 客户发送执行总览确认记录与不可执行保护表
+- customer_send_execution_overview_confirmation_id
+- tenant_id
+- customer_send_execution_final_overview_id
+- customer_send_execution_authorization_evidence_package_id
+- decision（confirm_for_future_customer_send_execution_review / return_customer_send_execution_overview / block_customer_send_execution_overview / cancel_customer_send_execution_overview）
+- confirmation_status（confirmed_for_future_customer_send_execution_review / returned_before_customer_send_execution_review / blocked_before_customer_send_execution_review / cancelled_before_customer_send_execution_review）
+- confirmed_by
+- decision_reason
+- risk_acknowledged
+- audit_lock（只表示来源 Phase 2.44 overview 的 audit lock 已被确认纳入未来复核，不代表真实执行授权）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / final overview / Phase 2.43 snapshot / preflight / request / authorization / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / final overview / authorization / send boundary 链路）
+- blocking_or_return_reasons（reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- overview_status_at_decision
+- handoff_status_at_decision
+- source_missing_step_count
+- source_risk_item_count
+- created_at（仅表示确认记录时间，不代表真实发送、投递、排队、开始、完成或执行时间）
+- confirmation_gate_only（固定 true）
+- customer_send_execution_overview_confirmation_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只有同租户可见且 overview_status=ready_for_internal_customer_send_execution_handoff、handoff_status=ready_for_internal_handoff_discussion、风险已确认、audit lock / execution lock / send lock 存在、missing_steps 为空、risk_items 为空的 Phase 2.44 overview 可以记录 confirm_for_future_customer_send_execution_review
+- Phase 2.44 waiting / incomplete / blocked / risk 状态不能确认，只能记录 return / block / cancel 门禁决策
+- 风险未确认、audit lock / execution lock / send lock 缺失、缺失项或风险项存在时必须阻断 confirm
+- 即使 confirmation_status=confirmed_for_future_customer_send_execution_review，也仍不可发送、不可交付、不可执行
+- 不包含 message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url / sent_at / delivered_at / queued_at / started_at / completed_at 等真实执行字段
+- 不提供真实 send / deliver / execute / download / sync / queue / worker / job id / platform request / execution request 字段、按钮、API 或点击逻辑
+- 不创建执行申请、发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态
+- 不写回 Phase 2.44 overview，不补写或修复缺失证据
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- 不开始 Phase 2.46
+
+### customer_send_execution_overview_confirmation_evidence_packages 客户发送执行总览确认链路证据包与最终不可执行复核清单 Read Model
+- customer_send_execution_overview_confirmation_evidence_package_id
+- tenant_id
+- customer_send_execution_authorization_evidence_package_id
+- customer_send_execution_final_overview_id
+- customer_send_execution_overview_confirmation_id
+- package_status（ready_for_final_customer_send_execution_non_executable_review / waiting_for_customer_send_execution_overview_confirmation_chain / incomplete_customer_send_execution_overview_confirmation_chain / blocked_customer_send_execution_overview_confirmation_chain）
+- evidence_steps（customer_send_execution_authorization_evidence_package / customer_send_execution_final_overview / customer_send_execution_overview_confirmation / audit_lock / execution_lock / send_lock / final_non_executable_boundary，每步展示 status / reference_id / detail / ready / risk_acknowledged / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- missing_steps（customer_send_execution_authorization_evidence_package / ready_customer_send_execution_authorization_evidence_package / customer_send_execution_final_overview / ready_customer_send_execution_final_overview / customer_send_execution_overview_confirmation / confirmed_customer_send_execution_overview_confirmation / visible source gaps / audit lock / execution lock / send lock 等）
+- risk_items（risk_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- final_non_executable_checks（check_key / check_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- audit_lock（只读审计摘要，只表示 Phase 2.43 / 2.44 / 2.45 链路和锁状态已被纳入未来复核要求，不代表真实执行授权可立即执行）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / Phase 2.43 / Phase 2.44 / Phase 2.45 / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / Phase 2.43 / Phase 2.44 / Phase 2.45 / send boundary 链路）
+- generated_at（仅表示只读视图生成时间，不代表真实发送、投递、排队、开始、完成或执行时间）
+- read_model_only（固定 true）
+- customer_send_execution_overview_confirmation_evidence_package_only（固定 true）
+- final_non_executable_review_checklist_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 完整 Phase 2.43 + Phase 2.44 + confirmed Phase 2.45 链路可以显示 ready_for_final_customer_send_execution_non_executable_review，但仍不可发送、不可交付、不可执行
+- 缺少 Phase 2.43 / Phase 2.44 / Phase 2.45 任一环节时只能输出 waiting / incomplete 状态和 missing_steps，不补写替代记录
+- Phase 2.43 / Phase 2.44 blocked/risk，或 Phase 2.45 returned / blocked / cancelled / risk not acknowledged / missing locks / upstream gap 必须进入 blocked/risk 类 package，并输出 risk_items / final_non_executable_checks
+- 不包含 message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url / sent_at / delivered_at / queued_at / started_at / completed_at 等真实执行字段
+- 不提供真实 send / deliver / execute / download / sync / queue / worker / job id / platform request / execution request / confirmation / authorization 字段、按钮、API 或点击逻辑
+- 不创建确认记录、执行申请、发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态
+- 不写回 Phase 2.43 / Phase 2.44 / Phase 2.45，不补写或修复缺失证据
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- 不开始 Phase 2.47
+
+### customer_send_execution_final_review_preflights 客户发送执行最终复核预检与失败原因视图 Read Model
+- customer_send_execution_final_review_preflight_id
+- tenant_id
+- customer_send_execution_overview_confirmation_evidence_package_id
+- preflight_status（ready_for_future_customer_send_execution_review_preflight / waiting_for_customer_send_execution_non_executable_review / incomplete_customer_send_execution_non_executable_review / blocked_customer_send_execution_review_preflight）
+- failure_reasons（reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- evidence_steps（customer_send_execution_overview_confirmation_evidence_package / Phase 2.46 evidence steps / final_review_preflight_boundary，每步展示 status / reference_id / detail / ready / risk_acknowledged / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- missing_steps（customer_send_execution_overview_confirmation_evidence_package / ready_customer_send_execution_overview_confirmation_evidence_package / Phase 2.46 missing_steps / audit lock / execution lock / send lock 等）
+- risk_items（risk_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- final_review_checks（check_key / check_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- audit_lock（只读审计摘要，只表示 Phase 2.46 链路和 audit lock 已被纳入未来复核预检，不代表真实执行授权可立即执行）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / Phase 2.46 package / final review / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / Phase 2.46 package / final review / send boundary 链路）
+- generated_at（仅表示只读视图生成时间，不代表真实发送、投递、排队、开始、完成或执行时间）
+- read_model_only（固定 true）
+- customer_send_execution_final_review_preflight_only（固定 true）
+- failure_reason_view_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 完整且 ready 的 Phase 2.46 package 可以显示 ready_for_future_customer_send_execution_review_preflight，但仍不可发送、不可交付、不可执行
+- 缺少 Phase 2.46 package 或 Phase 2.46 waiting / incomplete 时只能输出 waiting / incomplete 状态、missing_steps 和 failure_reasons，不补写替代记录
+- Phase 2.46 blocked/risk、风险未确认、audit lock / execution lock / send lock 缺失、final non-executable checks 不满足时必须进入 blocked/risk 类 preflight，并输出 failure_reasons / risk_items / final_review_checks
+- 不包含 message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url / sent_at / delivered_at / queued_at / started_at / completed_at 等真实执行字段
+- 不提供真实 send / deliver / execute / download / sync / queue / worker / job id / platform request / execution request / confirmation / authorization 字段、按钮、API 或点击逻辑
+- 不创建确认记录、执行申请、发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态
+- 不写回 Phase 2.46，不补写或修复缺失证据
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- 不开始 Phase 2.48
+
+### customer_send_execution_final_review_requests 客户发送执行最终复核申请占位与人工授权闸门表
+- customer_send_execution_final_review_request_id
+- tenant_id
+- customer_send_execution_final_review_preflight_id
+- decision（request_final_customer_send_execution_authorization / return_customer_send_execution_final_review / block_customer_send_execution_final_review / cancel_customer_send_execution_final_review）
+- request_status（pending_final_customer_send_execution_authorization / returned_before_final_customer_send_execution_authorization / blocked_before_final_customer_send_execution_authorization / cancelled_before_final_customer_send_execution_authorization）
+- requested_by
+- decision_reason
+- risk_acknowledged
+- audit_lock（只表示 Phase 2.47 链路和 audit lock 已被人工纳入未来授权讨论，不代表真实执行授权）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / Phase 2.47 preflight / final review request / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / Phase 2.47 preflight / final review request / send boundary 链路）
+- failure_reasons（从 Phase 2.47 preflight 复制的 reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- risk_items（从 Phase 2.47 preflight 复制的 risk_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- gate_reasons（return / block / cancel 或阻断 pending authorization 的 reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- preflight_status_at_decision
+- final_review_checks_satisfied
+- source_final_review_check_count
+- created_at（仅表示占位记录时间，不代表真实发送、投递、排队、开始、完成或执行时间）
+- final_review_authorization_gate_only（固定 true）
+- customer_send_execution_final_review_request_placeholder_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只有当前租户可见且 preflight_status=ready_for_future_customer_send_execution_review_preflight、failure_reasons 为空、risk_items 为空、风险已确认、audit lock / execution lock / send lock 存在、final_review_checks 全部满足的 Phase 2.47 preflight，才允许写入 pending_final_customer_send_execution_authorization
+- Phase 2.47 waiting / incomplete / blocked / risk 状态不能 request authorization，只能记录 return / block / cancel 类 gate 决策
+- 即使 pending_final_customer_send_execution_authorization，也仍不可发送、不可交付、不可执行
+- 不包含 message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url / sent_at / delivered_at / queued_at / started_at / completed_at 等真实执行字段
+- 不提供真实 send / deliver / execute / download / sync / queue / worker / job id / platform request / execution request / confirmation / authorization 字段、按钮、API 或点击逻辑
+- 不创建真实执行申请、真实发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态
+- 不写回 Phase 2.47，不补写或修复缺失证据
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- 不开始 Phase 2.49
+
+### customer_send_execution_final_review_authorizations 客户发送执行最终复核授权决策与执行锁审计表
+- customer_send_execution_final_review_authorization_id
+- tenant_id
+- customer_send_execution_final_review_request_id
+- decision（authorize_for_future_customer_send_execution_final_review / reject_customer_send_execution_final_review_request / block_customer_send_execution_final_review_request / revoke_customer_send_execution_final_review_authorization）
+- authorization_status（authorized_for_future_customer_send_execution_final_review / rejected_before_customer_send_execution_final_review / blocked_before_customer_send_execution_final_review / revoked_before_customer_send_execution_final_review）
+- authorized_by
+- decision_reason
+- risk_acknowledged
+- audit_lock（只表示 Phase 2.48 request 的 audit lock 已被人工审计，不代表真实执行授权）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / Phase 2.47 preflight / Phase 2.48 request / Phase 2.49 authorization / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / Phase 2.47 preflight / Phase 2.48 request / Phase 2.49 authorization / send boundary 链路）
+- failure_reasons（授权阻断或人工 reject / block / revoke 的 reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- risk_items（从 Phase 2.48 request 复制或由 lock 审计生成的 risk_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- request_status_at_decision
+- source_final_review_preflight_id
+- source_final_review_preflight_status
+- source_request_risk_acknowledged
+- source_request_audit_lock_recorded
+- source_request_execution_lock_recorded
+- source_request_send_lock_recorded
+- created_at（仅表示授权记录时间，不代表真实发送、投递、排队、开始、完成或执行时间）
+- authorization_gate_only（固定 true）
+- final_review_authorization_decision_only（固定 true）
+- execution_lock_audit_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只有当前租户可见且 request_status=pending_final_customer_send_execution_authorization、风险已确认、audit lock / execution lock / send lock 存在、failure_reasons 为空、risk_items 为空、gate_reasons 为空且上游 Phase 2.47 preflight 仍 ready 的 Phase 2.48 request，才允许写入 authorize_for_future_customer_send_execution_final_review
+- Phase 2.48 returned / blocked / cancelled / waiting / incomplete 状态不能 authorize，只能记录 reject / block / revoke 类 gate 决策
+- 即使 authorized_for_future_customer_send_execution_final_review，也仍不可发送、不可交付、不可执行
+- 不包含 message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url / sent_at / delivered_at / queued_at / started_at / completed_at 等真实执行字段
+- 不提供真实 send / deliver / execute / download / sync / queue / worker / job id / platform request / execution request / confirmation / authorization 字段、按钮、API 或点击逻辑
+- 不创建真实执行申请、真实发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态
+- 不写回 Phase 2.48，不补写或修复缺失证据
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- 不开始 Phase 2.50
+
+### customer_send_execution_final_review_authorization_evidence_packages 客户发送执行最终复核授权链路证据包与最终只读验收快照 Read Model
+- customer_send_execution_final_review_authorization_evidence_package_id
+- tenant_id
+- customer_send_execution_final_review_preflight_id
+- customer_send_execution_final_review_request_id
+- customer_send_execution_final_review_authorization_id
+- snapshot_status（ready_for_internal_customer_send_execution_final_acceptance / waiting_for_customer_send_execution_final_review_authorization_chain / incomplete_customer_send_execution_final_review_authorization_chain / blocked_customer_send_execution_final_review_authorization_chain）
+- evidence_steps（customer_send_execution_final_review_preflight / customer_send_execution_final_review_request / customer_send_execution_final_review_authorization_decision / audit_lock / execution_lock / send_lock / non_executable_final_acceptance_boundary，每步展示 status / reference_id / actor / detail / ready / risk_acknowledged / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- missing_steps（customer_send_execution_final_review_preflight / ready_customer_send_execution_final_review_preflight / customer_send_execution_final_review_request / visible_customer_send_execution_final_review_request_source_preflight / customer_send_execution_final_review_authorization_decision / visible_customer_send_execution_final_review_authorization_source_request / customer_send_execution_final_review_authorization_audit_lock / customer_send_execution_final_review_authorization_execution_lock / customer_send_execution_final_review_authorization_send_lock）
+- risk_items（从 Phase 2.47 preflight、Phase 2.48 request、Phase 2.49 authorization 复制或由锁审计生成的 risk_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- final_acceptance_checks（tenant_permission_scope / phase_2_47_final_review_preflight_ready / phase_2_48_final_review_request_gate / phase_2_49_final_review_authorization_gate / audit_execution_send_locks_visible / risk_and_missing_evidence_review / non_sendable_non_deliverable_non_executable_boundary，每项 check_key / check_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- audit_lock（只表示 Phase 2.47 / 2.48 / 2.49 链路的 audit lock 均可见，不代表真实执行授权）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / Phase 2.47 preflight / Phase 2.48 request / Phase 2.49 authorization / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / Phase 2.47 preflight / Phase 2.48 request / Phase 2.49 authorization / send boundary 链路）
+- generated_at（仅表示只读视图生成时间，不代表真实发送、投递、排队、开始、完成或执行时间）
+- read_model_only（固定 true）
+- final_read_only_acceptance_only（固定 true）
+- customer_send_execution_final_review_authorization_evidence_package_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只有当前租户可见且 Phase 2.47 preflight ready、Phase 2.48 request pending、Phase 2.49 authorization authorized、风险已确认、audit lock / execution lock / send lock 存在、missing_steps 为空且 risk_items 为空的链路，才可进入 ready_for_internal_customer_send_execution_final_acceptance
+- 缺少 Phase 2.47 / Phase 2.48 / Phase 2.49 任一环节时只能输出 waiting / incomplete 状态和 missing_steps，不补写替代记录
+- Phase 2.47 blocked/risk、Phase 2.48 returned/blocked/cancelled、Phase 2.49 rejected/blocked/revoked、风险未确认、audit lock / execution lock / send lock 缺失、上游 ready 失效时，只能输出 blocked / risk snapshot 和 risk_items
+- 即使 ready_for_internal_customer_send_execution_final_acceptance，也仍不可发送、不可交付、不可执行
+- 不包含 message_id / job_id / task_id / queue_id / platform_request_id / download_url / attachment_url / sent_at / delivered_at / queued_at / started_at / completed_at 等真实执行字段
+- 不提供真实 send / deliver / execute / download / sync / queue / worker / job id / platform request / execution request / confirmation / authorization 字段、按钮、API 或点击逻辑
+- 不创建授权记录、真实执行申请、真实发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态
+- 不写回 Phase 2.47 / 2.48 / 2.49，不补写或修复缺失证据
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- Phase 2.50 仅作为 Phase 2.51 的只读来源，不代表真实执行
+
+### customer_send_execution_final_review_overviews 客户发送执行最终复核只读总览与内部移交说明 Read Model
+- customer_send_execution_final_review_overview_id
+- tenant_id
+- customer_send_execution_final_review_authorization_evidence_package_id
+- overview_status（ready_for_internal_customer_send_execution_final_review_handoff / waiting_for_customer_send_execution_final_acceptance_snapshot / incomplete_customer_send_execution_final_acceptance_snapshot / blocked_customer_send_execution_final_review_handoff）
+- handoff_status（同 overview_status，表达内部移交讨论状态，不代表真实发送、投递或执行）
+- execution_chain_summary（source_snapshot_status / overview_status / handoff_status / customer_send_execution_final_review_preflight_id / customer_send_execution_final_review_request_id / customer_send_execution_final_review_authorization_id / evidence_step_count / final_acceptance_check_count / missing_step_count / risk_item_count / audit_lock_locked / execution_lock_locked / send_lock_locked / sendable_now=false / deliverable_now=false / executable_now=false / summary_text）
+- evidence_summary（source_package_visible / source_package_status / source_package_id / missing_step_count / risk_item_count / high_risk_count / ready_step_count / evidence_step_count / final_acceptance_check_count / sendable_now=false / deliverable_now=false / executable_now=false）
+- missing_steps（从 Phase 2.50 final acceptance snapshot 复制；缺少 Phase 2.50 时为 customer_send_execution_final_review_authorization_evidence_package）
+- risk_items（从 Phase 2.50 risk_items 复制或由 ready 快照的 audit/execution/send lock 缺口生成；每项 risk_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- internal_handoff_notes（handoff_scope / handoff_status / inspect_missing_* / review_risk_* / preserve_non_send_delivery_execution_boundary，每项 note_key / note_status / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- final_readiness_checks（phase_2_50_final_acceptance_snapshot_status / source_* final acceptance checks / risk_and_lock_review / non_sendable_non_deliverable_non_executable_boundary，每项 check_key / check_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- audit_lock（只表示 Phase 2.50 快照中的 audit lock 可见，不代表真实执行授权）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / Phase 2.50 package / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / Phase 2.50 package / risk / send boundary 链路）
+- generated_at（仅表示只读视图生成时间，不代表真实发送、投递、排队、开始、完成或执行时间）
+- read_model_only（固定 true）
+- customer_send_execution_final_review_overview_only（固定 true）
+- internal_handoff_view_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只读取 Phase 2.50 customer_send_execution_final_review_authorization_evidence_package / final acceptance snapshot，不写回、不修复、不补造 Phase 2.47 / 2.48 / 2.49 / 2.50 记录
+- Phase 2.50 完整且 ready 时可进入 ready_for_internal_customer_send_execution_final_review_handoff，但仍不可发送、不可交付、不可执行
+- Phase 2.50 缺失、waiting、incomplete 时只能返回 waiting / incomplete，并暴露 missing_steps，不写替代记录
+- Phase 2.50 blocked/risk/rejected/revoked/cancelled 或 ready 快照 audit/execution/send lock 缺口时，只能返回 blocked_customer_send_execution_final_review_handoff，并保留 risk_items 和锁原因
+- 不包含 effective timestamp / platform message id / delivery id / queue job id / message_id / job_id / task_id / queue_id / platform_request_id / download_url / file_path / external_request_id / sent_at / delivered_at / queued_at / started_at / completed_at 等真实执行字段
+- 不提供真实 send / deliver / execute / export / download / sync / queue / worker / job id / platform request / execution request / confirmation / authorization 字段、按钮、API 或点击逻辑
+- 不创建执行申请、发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态
+- 不写回 Phase 2.50，不补写或修复缺失证据
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- Phase 2.51 仅作为 Phase 2.52 的只读来源，不代表真实执行
+
+### customer_send_execution_final_review_overview_confirmations 客户发送执行最终复核总览确认记录与不可执行保护表
+- customer_send_execution_final_review_overview_confirmation_id
+- tenant_id
+- customer_send_execution_final_review_overview_id
+- customer_send_execution_final_review_authorization_evidence_package_id
+- decision（confirm_for_future_customer_send_execution_final_review_handoff / return_customer_send_execution_final_review_overview / block_customer_send_execution_final_review_overview / cancel_customer_send_execution_final_review_overview）
+- confirmation_status（confirmed_for_future_customer_send_execution_final_review_handoff / returned_before_customer_send_execution_final_review_handoff / blocked_before_customer_send_execution_final_review_handoff / cancelled_before_customer_send_execution_final_review_handoff）
+- confirmed_by
+- decision_reason
+- risk_acknowledged
+- audit_lock（只表示来源 Phase 2.51 overview 的 audit lock 已在本门禁记录中复核，不代表真实执行授权）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / Phase 2.51 overview / Phase 2.50 package / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / Phase 2.51 overview / Phase 2.50 package / risk / send boundary 链路）
+- blocking_or_return_reasons（reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- overview_status_at_decision
+- handoff_status_at_decision
+- source_missing_step_count
+- source_risk_item_count
+- created_at（仅表示门禁记录创建时间，不代表生效、真实发送、投递、排队、开始、完成或执行时间）
+- confirmation_gate_only（固定 true）
+- customer_send_execution_final_review_overview_confirmation_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只基于当前租户可见的 Phase 2.51 final review overview 记录确认、退回、阻断或取消 gate 决策，不写回 Phase 2.51，不补写缺失证据
+- 只有 overview_status=ready_for_internal_customer_send_execution_final_review_handoff、handoff_status 可进入内部移交讨论、风险已确认、audit lock / execution lock / send lock 存在、missing_steps 为空且 risk_items 为空的 Phase 2.51 overview，才允许记录 confirm_for_future_customer_send_execution_final_review_handoff
+- Phase 2.51 waiting / incomplete / blocked / risk 状态不能确认，只能记录 return / block / cancel 类 gate 决策
+- 风险未确认、audit lock / execution lock / send lock 缺失、missing_steps 或 risk_items 存在时，必须阻断确认或保持不可执行
+- 即使 confirmed_for_future_customer_send_execution_final_review_handoff，也仍不可发送、不可交付、不可执行
+- 不包含 effective timestamp / effective_at / platform message id / delivery id / queue job id / message_id / job_id / task_id / queue_id / platform_request_id / download_url / file_path / external_request_id / sent_at / delivered_at / queued_at / started_at / completed_at 等真实执行字段
+- 不提供真实 send / deliver / execute / export / download / sync / queue / worker / job id / platform request / execution request / authorization 字段、按钮、API 或点击逻辑
+- 不创建执行申请、发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态
+- 不写回 Phase 2.51，不补写或修复缺失证据
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- Phase 2.52 仅作为 Phase 2.53 的只读来源，不代表真实执行
+
+### customer_send_execution_final_review_overview_confirmation_evidence_packages 客户发送执行最终复核总览确认链路证据包与最终不可执行复核清单 Read Model
+- customer_send_execution_final_review_overview_confirmation_evidence_package_id
+- tenant_id
+- customer_send_execution_final_review_authorization_evidence_package_id
+- customer_send_execution_final_review_overview_id
+- customer_send_execution_final_review_overview_confirmation_id
+- package_status（ready_for_final_customer_send_execution_final_review_non_executable_review / waiting_for_customer_send_execution_final_review_overview_confirmation_chain / incomplete_customer_send_execution_final_review_overview_confirmation_chain / blocked_customer_send_execution_final_review_overview_confirmation_chain）
+- evidence_steps（step_key / status / reference_id / detail / ready / risk_acknowledged / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- missing_steps
+- risk_items（risk_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- final_non_executable_checks（check_key / check_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- audit_lock（只表示 Phase 2.50 / Phase 2.51 / Phase 2.52 链路中的 audit lock 可见和已复核，不代表真实执行授权）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / Phase 2.50 package / Phase 2.51 overview / Phase 2.52 confirmation / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / Phase 2.50 package / Phase 2.51 overview / Phase 2.52 confirmation / risk / send boundary 链路）
+- generated_at（只读生成时间，不代表生效、真实发送、投递、排队、开始、完成或执行时间）
+- read_model_only（固定 true）
+- customer_send_execution_final_review_overview_confirmation_evidence_package_only（固定 true）
+- final_non_executable_review_checklist_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只聚合读取当前租户可见的 Phase 2.50 final review authorization evidence package / final acceptance snapshot、Phase 2.51 final review overview 和 Phase 2.52 final review overview confirmation，不写回 Phase 2.50 / 2.51 / 2.52，不补写或修复缺失证据
+- 完整且 confirmed 的 Phase 2.50 / 2.51 / 2.52 链路可以进入 ready_for_final_customer_send_execution_final_review_non_executable_review，但仍不可发送、不可交付、不可执行
+- 缺少 Phase 2.50 / Phase 2.51 / Phase 2.52 任一环节时只能返回 waiting / incomplete，并列出 missing_steps，不能写替代记录
+- Phase 2.50 / 2.51 blocked/risk，或 Phase 2.52 returned / blocked / cancelled / risk not acknowledged / missing locks / upstream gap 时必须进入 blocked/risk 类状态，并保留 risk_items 与 final_non_executable_checks
+- 不包含 effective timestamp / effective_at / platform message id / delivery id / queue job id / message_id / job_id / task_id / queue_id / platform_request_id / download_url / file_path / external_request_id / sent_at / delivered_at / queued_at / started_at / completed_at 等真实执行字段
+- 不提供真实 send / deliver / execute / export / download / sync / queue / worker / job id / platform request / execution request / confirmation / authorization 字段、按钮、API 或点击逻辑
+- 不创建执行申请、发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- Phase 2.53 仅作为 Phase 2.54 的只读来源，不代表真实执行
+
+### customer_send_execution_final_review_overview_confirmation_preflights 客户发送执行最终复核总览确认链路预检与失败原因视图 Read Model
+- customer_send_execution_final_review_overview_confirmation_preflight_id
+- tenant_id
+- customer_send_execution_final_review_overview_confirmation_evidence_package_id
+- preflight_status（ready_for_future_customer_send_execution_final_review_overview_confirmation_preflight / waiting_for_customer_send_execution_final_review_overview_confirmation_review / incomplete_customer_send_execution_final_review_overview_confirmation_preflight / blocked_customer_send_execution_final_review_overview_confirmation_preflight）
+- failure_reasons（reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- manual_actions_required（action_key / action_status / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- evidence_steps（step_key / status / reference_id / detail / ready / risk_acknowledged / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- missing_steps
+- risk_items（risk_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- final_review_overview_confirmation_checks（check_key / check_status / detail / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- audit_lock（只表示 Phase 2.53 链路中的 audit lock 可见和已复核，不代表真实执行授权）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / Phase 2.53 package / risk / final checks / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / Phase 2.53 package / risk / final checks / send boundary 链路）
+- generated_at（只读生成时间，不代表生效、真实发送、投递、排队、开始、完成或执行时间）
+- read_model_only（固定 true）
+- customer_send_execution_final_review_overview_confirmation_preflight_only（固定 true）
+- failure_reason_view_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 仅读取当前租户可见的 Phase 2.53 final review overview confirmation evidence package / final non-executable checklist，不写回 Phase 2.53，不补写或修复缺失证据
+- 完整且 ready 的 Phase 2.53 package 可以进入 ready_for_future_customer_send_execution_final_review_overview_confirmation_preflight，但仍不可发送、不可交付、不可执行
+- Phase 2.53 缺失、waiting、incomplete 时只能返回 waiting / incomplete，并列出 missing_steps、failure_reasons、manual_actions_required，不能写替代记录
+- Phase 2.53 blocked/risk、风险未确认、audit lock / execution lock / send lock 缺失、final non-executable checks 不满足时必须进入 blocked/risk 类预检，并保留 risk_items、failure_reasons 和 final_review_overview_confirmation_checks
+- 不包含 effective timestamp / effective_at / platform message id / delivery id / queue job id / message_id / job_id / task_id / queue_id / platform_request_id / download_url / file_path / external_request_id / sent_at / delivered_at / queued_at / started_at / completed_at 等真实执行字段
+- 不提供真实 send / deliver / execute / export / download / sync / queue / worker / job id / platform request / execution request / confirmation / authorization 字段、按钮、API 或点击逻辑
+- 不创建执行申请、发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- Phase 2.54 仅作为 Phase 2.55 的来源
+
+### customer_send_execution_final_review_overview_confirmation_requests 客户发送执行最终复核总览确认链路预检申请占位与人工授权闸门表
+- customer_send_execution_final_review_overview_confirmation_request_id
+- tenant_id
+- customer_send_execution_final_review_overview_confirmation_preflight_id
+- decision（request_customer_send_execution_final_review_overview_confirmation_authorization / return_customer_send_execution_final_review_overview_confirmation_preflight / block_customer_send_execution_final_review_overview_confirmation_preflight / cancel_customer_send_execution_final_review_overview_confirmation_preflight）
+- request_status（pending_customer_send_execution_final_review_overview_confirmation_authorization / returned_before_customer_send_execution_final_review_overview_confirmation_authorization / blocked_before_customer_send_execution_final_review_overview_confirmation_authorization / cancelled_before_customer_send_execution_final_review_overview_confirmation_authorization）
+- requested_by
+- decision_reason
+- risk_acknowledged
+- audit_lock（只表示 Phase 2.54 preflight 链路中的 audit lock 可见和人工确认，不代表真实执行授权）
+- execution_lock（只表示未来真实客户发送执行前必须重新核验 tenant / Phase 2.54 preflight / request / future authorization / risk / execution boundary / send boundary 链路）
+- send_lock（只表示未来真实客户发送前必须重新核验 tenant / Phase 2.54 preflight / request / future authorization / risk / send boundary 链路）
+- failure_reasons（从 Phase 2.54 preflight 复制的 reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- risk_items（从 Phase 2.54 preflight 复制的 risk_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- manual_actions_required（从 Phase 2.54 preflight 复制的 action_key / action_status / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- blocking_or_return_reasons（reason_key / severity / detail / source_step / can_trigger_send=false / can_trigger_delivery=false / can_trigger_execution=false）
+- preflight_status_at_request
+- source_check_count
+- source_checks_satisfied
+- created_at（只表示 gate 记录创建时间，不代表真实发送、投递、排队、开始、完成或执行时间）
+- request_placeholder_only（固定 true）
+- authorization_gate_only（固定 true）
+- sendable_now（固定 false）
+- deliverable_now（固定 false）
+- executable_now（固定 false）
+- no_real_customer_send_actions_available（固定 true）
+- no_real_customer_delivery_actions_available（固定 true）
+- 只基于当前租户可见的 Phase 2.54 preflight 记录申请、退回、阻断或取消 gate 决策，不写回 Phase 2.54，不补写或修复缺失证据
+- 只有 preflight_status=ready_for_future_customer_send_execution_final_review_overview_confirmation_preflight、failure_reasons 为空、risk_items 为空、manual_actions_required 为空、风险已确认、audit lock / execution lock / send lock 存在且 checks 全部满足的 Phase 2.54 preflight，才允许创建 pending_customer_send_execution_final_review_overview_confirmation_authorization
+- waiting_for_customer_send_execution_final_review_overview_confirmation_review / incomplete_customer_send_execution_final_review_overview_confirmation_preflight / blocked_customer_send_execution_final_review_overview_confirmation_preflight 的 Phase 2.54 preflight 不能进入 pending authorization，只能记录 return / block / cancel 门禁占位
+- 风险未确认、audit lock / execution lock / send lock 缺失、failure_reasons / risk_items / manual_actions_required 存在，或上游 checks 不满足时必须阻断 pending 申请
+- 即使 request_status=pending_customer_send_execution_final_review_overview_confirmation_authorization，也必须保持 sendable_now=false、deliverable_now=false、executable_now=false，不能创建 message、job、task、queue、platform request、authorization decision、执行记录、附件、链接或真实发送记录
+- 不包含 effective timestamp / effective_at / platform message id / delivery id / queue job id / message_id / job_id / task_id / queue_id / platform_request_id / download_url / file_path / external_request_id / sent_at / delivered_at / queued_at / started_at / completed_at 等真实执行字段
+- 不提供真实 send / deliver / execute / export / download / sync / queue / worker / job id / platform request / execution request / authorization decision 字段、按钮、API 或点击逻辑
+- 不创建执行申请、授权决策、发送任务、队列任务、后台 worker、交付任务、平台请求、消息或 delivered/sent 状态
+- 不写入 knowledge_items / speech_samples / tenant_configs / rules / model settings / messages / sent_replies
+- 不触发真实导出、真实发送、平台同步、真实模型调用、训练任务、向量库写入、外部 Hooks 或真实后台任务
+- 不开始 Phase 2.56
+
+### Phase 2.20-2.55 冻结与 Phase 3.2 数据边界
+- Phase 2.20-2.55 的导出、交付、发送前复核、多层授权、证据包、预检和申请占位链路冻结为后续备用安全链路
+- 不再开启 Phase 2.56
+- Phase 3.1 只新增 Mock ModelProvider 边界与 AI 回复建议主线基线
+- Phase 3.2 新增 `domain/tenantConfig` 商家 AI 基础变量边界，仍复用 tenant-scoped `tenant_configs`
+- `tenant_configs` 当前用于商家 AI 基础变量：shop_name、industry、category、business_hours、address、service_scope、tone_style、forbidden_promises、attention_notes、auto_reply_enabled、updated_at
+- 商家 AI 变量读写必须绑定当前 authenticated tenant context；读需要 `tenant_configs:read`，写需要 `tenant_configs:write`
+- Phase 3.2 AI 建议必须经由 ModelProvider 边界生成候选回复，再写入 `reply_drafts`
+- Phase 3.2 AI 建议的 `prompt_context` / `merchant_ai_context` 必须包含当前租户商家变量、缺省字段、missing_facts 和 do-not-invent warnings
+- Phase 3.2 AI 建议必须保持 `approval_status=pending_approval`、`platform_delivery_status=not_sent`、`requires_human_review=true`、`automatic_send_allowed=false`
+- 即使商家配置 patch 传入 `auto_reply_enabled=true`，本阶段 AI 建议上下文仍强制 `auto_reply_enabled=false`，不得开启自动发送
+- Phase 3.2 不写 `messages`、`sent_replies`，不触发真实平台发送、真实投递、真实导出、文件写出、队列、真实 Hooks、训练、向量库或外部网络
+- Phase 3.2 不开始 Phase 3.3
+
+### tenant_configs 商家 AI 基础变量字段（Phase 3.2）
+- id
+- tenant_id
+- shop_name
+- industry
+- category
+- business_hours
+- address
+- service_scope
+- tone_style
+- forbidden_promises
+- attention_notes
+- auto_reply_enabled（Phase 3.2 AI suggestion 注入时强制 false）
+- updated_at
+
+### reply_drafts AI 候选回复字段（Phase 3.3）
+- candidate_id（Mock Provider 生成的主候选 id）
+- reply_text（主候选回复文本；与当前草稿 content 保持一致）
+- candidate_intent（候选识别的会话意图）
+- candidate_strategy（候选生成策略）
+- candidate_reason（候选生成理由/依据摘要）
+- candidate_result（结构化候选结果快照）
+- confidence（候选置信度/确定性提示）
+- safety_notes（人工审核、安全、不编造事实、禁用承诺等提示）
+- context_sources_used（候选实际使用的 tenant-scoped 上下文来源摘要）
+
+### reply_drafts AI 建议上下文字段（Phase 3.2-3.3）
+- prompt_context（包含商家 AI 变量、ModelProvider metadata、conversation id、latest customer message、retrieval context sources）
+- merchant_ai_context（当前租户商家 AI 变量快照）
+- context_sources
+- retrieval_context
+- requires_human_review（固定 true）
+- automatic_send_allowed（固定 false）
+- platform_delivery_status（固定 not_sent）
+- Phase 3.3 候选草稿仍不得写 messages、sent_replies，不触发平台发送、真实 Hooks、训练、向量库或外部网络
+
+### reply_drafts AI 草稿人工确认字段（Phase 3.4）
+- human_manual_send_status（not_mock_sent / mock_sent）
+- human_manual_send_decision（Phase 3.4 使用 mock_manual_send_confirmed）
+- source_draft_id（原 AI 草稿 id）
+- source_candidate_id（原 candidate_id）
+- original_ai_text（原 AI 候选文本快照）
+- human_final_reply_text（人工确认后的最终回复文本）
+- human_edited_text（人工编辑文本；与 final text 一致）
+- human_edited（人工最终文本是否不同于 original_ai_text）
+- human_edited_by_user_id
+- mock_sent_message_id（内部 staff/manual mock message id）
+- mock_sent_at（工作台 mock 人工发送确认时间）
+- Phase 3.4 只允许人工确认后写 tenant-scoped `messages` staff 记录，且 `sent_by_ai=false`
+- Phase 3.4 不写 `sent_replies`，不触发真实平台、真实投递、队列、worker、真实 Hooks、真实模型、训练、向量库或 Phase 2.20-2.55 冻结链路
+
+### messages AI 草稿人工 mock 发送字段（Phase 3.4）
+- raw_payload.source（mock_workbench_ai_draft_manual_send）
+- raw_payload.delivery_mode（manual_mock）
+- raw_payload.manual_action（true）
+- raw_payload.source_draft_id
+- raw_payload.source_candidate_id
+- raw_payload.original_ai_text
+- raw_payload.human_edited_text
+- raw_payload.human_edited
+- raw_payload.platform_message_sent（false）
+- raw_payload.sent_reply_created（false）
+- raw_payload.channel_adapter_called（false）
+- sender_type=staff，sent_by_ai=false，sent_by_user_id=当前人工客服用户
+
+### review_decisions AI 回复反馈追踪字段（Phase 3.5）
+- tenant_id（必须绑定当前 authenticated tenant context）
+- draft_id（被审核的 AI draft 或人工 draft）
+- candidate_id / source_candidate_id（AI 候选 id；人工 draft 可为空）
+- original_ai_text（AI 候选原文快照；人工 draft 使用原 draft content）
+- human_final_text（accept/edit 采用或人工修改后的文本；reject/request_rewrite 为空）
+- feedback_reason（人工反馈说明）
+- rejection_reason（reject 时必填，其他动作为空）
+- rewrite_reason（request_rewrite 时必填，其他动作为空）
+- reviewed_by_user_id / operator_user_id（记录人工客服/操作者）
+- mock_manual_message_id（可选，只用于关联 Phase 3.4 内部 mock staff message）
+- platform_message_sent=false、platform_delivery_status=not_sent、sent_reply_created=false、channel_adapter_called=false
+- real_model_network_called=false、real_hooks_service_called=false、learning_applied=false、knowledge_updated=false
+- Phase 3.5 反馈记录只作为后续分析输入，不自动生成新回复、不训练、不修改知识库/商家配置/话术样本/规则、不触发真实平台或冻结发送链路
+
+### Phase 3 收口数据边界
+- Phase 3 收口后仍保持 AI 只做建议、不自动发送
+- AI suggestion 本身只写 tenant-scoped `reply_drafts`，不写 `messages` / `sent_replies`
+- Phase 3.4 只有人工确认后才写 tenant-scoped 内部 staff/manual mock `messages`，且 `sent_by_ai=false`、`platform_delivery_status=not_sent`
+- Phase 3.5 `review_decisions` 反馈只作为后续分析输入，不训练、不学习生效、不修改 `knowledge_items`、`speech_samples`、`tenant_configs`、rules 或 model settings
+- 所有 Phase 3 记录继续绑定 `tenant_id`，读写必须经过 authenticated context、RBAC 和 audit
+- 不创建队列、worker、真实 Hooks、真实模型调用、向量库写入、训练任务、真实平台请求或 Phase 2.20-2.55 冻结链路副作用
+- Phase 4.1 若启动，应先从 tenant-scoped 知识库与商家变量边界梳理开始，不在 Phase 3 收口中实现
+
+### Phase 4.1 知识库与商家变量依据边界
+- `knowledge_items` 支持最小分类：FAQ、服务项目、地址营业时间、价格说明、优惠活动、售后政策。
+- 读取知识库需 `knowledge_items:read`；创建和编辑需 `knowledge_items:write`；所有记录必须绑定当前 `tenant_id`，跨租户不可见也不可写。
+- `readTenantKnowledgeBase` 是 tenant-scoped read model，展示 category/type/source_title/content/status/updated_by_user_id/updated_at、可用于 AI 的 active 条目数量，以及 no-vector/no-training/no-platform-send 边界。
+- `readTenantAiAvailableContext` 是 tenant-scoped AI 可用依据 read model，合并展示 active 知识库条目和 Phase 3.2 `tenant_configs` 商家变量摘要。
+- 商家变量只提供上下文和语气/基础事实摘要，不允许覆盖知识库事实规则；缺少知识依据时必须保留“不编造/需人工补充”提示。
+- Mock retrieval 的 `context_sources` 和 Mock ModelProvider 的 `context_sources_used` 可展示 knowledge_item_id、category、source_title、status、relevance_score 等结构化来源。
+- Phase 4.1 不新增真实模型、向量数据库、embedding、训练、自主学习、真实 Hooks、队列、worker、平台发送、真实 delivered/sent 状态、文件上传/OCR 或外部数据库。
+- Phase 3.5 反馈记录不得自动写入或修改 `knowledge_items`、`tenant_configs`、话术样本、规则或模型设置。
+- Phase 2.20-2.55 冻结链路继续冻结，不被本阶段 read model 触发、依赖或扩展。
+
+### Phase 4.3 服务项目知识条目结构与命中依据
+- `knowledge_items.category/type=service_item` 支持 `service_name`、`service_aliases`、`keywords`、`service_description`、`applicable_scope`、可选 `duration_or_process`、`source_title`、`status`、`updated_by_user_id`、`updated_at`，同时保留 `title/content/tags/enabled` 兼容旧 mock 数据。
+- 服务项目读取需 `knowledge_items:read`；创建和编辑需 `knowledge_items:write`；所有服务项目记录必须绑定当前 `tenant_id`，跨租户不可见也不可写。
+- `readTenantKnowledgeBase` 展示服务名称、别名、说明摘要、适用范围、流程/时长、来源标题、状态和更新人。
+- Mock retrieval 只做本地 deterministic 匹配，可匹配 service_name、service_aliases、keywords、service_description、applicable_scope、duration_or_process、content，并在 `context_sources` 写入 `knowledge_category=service_item`、`matched_service_name`、`matched_service_description`、`matched_scope`、`match_reason`、`source_title`、`status`。
+- Mock ModelProvider 和工作台 read model 透传服务项目命中依据；没有服务项目依据时必须展示“不编造服务细节/需人工补充”提示。
+- Phase 4.3 不新增真实模型、网络、向量数据库、embedding、RAG 服务、训练、自主学习、真实 Hooks、队列、worker、平台发送、真实 delivered/sent 状态、文件导入、富文本、OCR 或外部数据库。
+- Phase 3 反馈记录不得自动写入或修改服务项目、知识库、商家配置、话术样本、规则或模型设置；Phase 2.20-2.55 冻结链路继续冻结。
+
+### Phase 4.4 地址营业时间知识条目结构与命中依据
+- `knowledge_items.category/type=location_hours` 支持 `location_name`、`address`、`business_hours`、`address_aliases`、`keywords`、可选 `holiday_hours_note`、`exception_note`、`contact_hint`、`source_title`、`status`、`updated_by_user_id`、`updated_at`，同时保留 `title/content/tags/enabled` 兼容旧 mock 数据。
+- 地址营业时间读取需 `knowledge_items:read`；创建和编辑需 `knowledge_items:write`；所有地址营业时间记录必须绑定当前 `tenant_id`，跨租户不可见也不可写。
+- `readTenantKnowledgeBase` 展示位置/门店名称、地址、营业时间、地址别名、节假日/例外说明、联系提示、来源标题、状态和更新人。
+- Mock retrieval 只做本地 deterministic 匹配，可匹配 location_name、address、business_hours、address_aliases、keywords、holiday_hours_note、exception_note、contact_hint、content，以及中文“地址/门店/位置/营业时间/几点开门/几点关门”等意图词，并在 `context_sources` 写入 `knowledge_category=location_hours`、`matched_location_name`、`matched_address`、`matched_business_hours`、`match_reason`、`source_title`、`status`。
+- Mock ModelProvider 和工作台 read model 透传地址营业时间命中依据；没有地址营业时间依据时必须展示“不编造地址/营业时间/需人工补充”提示。
+- Phase 4.4 不新增真实模型、网络、向量数据库、embedding、RAG 服务、训练、自主学习、真实 Hooks、队列、worker、平台发送、真实 delivered/sent 状态、文件导入、富文本、OCR 或外部数据库。
+- Phase 3 反馈记录不得自动写入或修改地址营业时间、知识库、商家配置、话术样本、规则或模型设置；Phase 2.20-2.55 冻结链路继续冻结。
+
+### sent_replies 最终发送记录表
+- id
+- tenant_id
+- conversation_id
+- ai_suggestion_id
+- final_content
+- send_mode
+- sent_by_user_id
+- channel_message_id
+- created_at
+
+### audit_logs 审计日志表
+- id
+- tenant_id
+- user_id
+- action
+- resource_type
+- resource_id
+- detail
+- ip
+- created_at
+
+### usage_records 用量记录表
+- id
+- tenant_id
+- usage_type
+- amount
+- model_cost
+- occurred_at
+
+### plans 套餐表
+- id
+- name
+- monthly_price
+- message_limit
+- ai_reply_limit
+- staff_limit
+- knowledge_limit
+
+## 重要约束
+- 查询业务数据必须带 tenant_id。
+- 平台密钥必须加密存储。
+- AI 输入和输出必须记录。
+- Hooks 结果必须记录。
+- 人工对草稿的采纳、修改、拒绝、要求重写必须记录为 tenant-scoped review_decisions。
+- review_decisions 只作为后续话术学习和质量优化的可审计反馈数据，本阶段不自动修改知识库、话术、规则或模型配置。
+- learning_proposals 只保存待人工审核的学习提案草案，必须绑定 tenant_id，并且只能引用同租户 review_decisions。
+- 学习提案草案默认 pending_review，本阶段不得自动 approved、applied，也不得自动修改知识库、话术、商家规则、商家配置或模型设置。
+- learning_proposal_reviews 只记录人工审核动作和状态，必须绑定 tenant_id，并且只能引用同租户 learning_proposals。
+- learning_proposal_reviews 的 approve_for_later 只表示允许进入后续人工应用阶段，不代表 applied，本阶段不得写入 knowledge_items、speech_samples、商家规则、商家配置或模型设置。
+- change_previews 只为 approve_for_later 的 learning_proposals 生成应用前只读预览和影响检查，必须绑定 tenant_id。
+- change_previews 不得写入 knowledge_items、speech_samples、商家规则、tenant_configs、model settings，不得包含 apply / apply_at / applied_by 等生效字段。
+- learning_proposal_apply_requests 只为同租户已 approve_for_later 且已有 change_preview 的学习提案创建应用请求与最终确认闸门，必须绑定 tenant_id。
+- learning_proposal_apply_requests 的 request_status 只能表达门禁状态，例如 pending_final_confirmation、confirmed_for_later_execution、cancelled、blocked，不得表达 applied、active、synced、live 等已生效状态。
+- learning_proposal_apply_requests 只记录最终确认前的请求、影响摘要和风险确认状态，不得写入 knowledge_items、speech_samples、商家规则、tenant_configs、model settings、messages 或 sent_replies，不得包含 applied_at / applied_by / activated_at / synced_at 等生效字段。
+- learning_proposal_confirmation_decisions 只记录同租户 pending_final_confirmation apply request 的最终确认、取消或阻断决策，必须绑定 tenant_id。
+- learning_proposal_confirmation_decisions 的 decision 只能是 confirm_for_later_execution、cancel_request、block_request，不得使用 applied、activated、synced、live 等已生效语义。
+- 风险未确认时不得记录 confirm_for_later_execution；可以记录 block_request 并保留 audit_lock。
+- audit_lock 只表达未来执行前必须重新核验链路，不能触发知识库、话术、规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks 或平台写入。
+- learning_proposal_confirmation_decisions 不得包含 applied_at / applied_by / activated_at / synced_at / live_at 等生效字段。
+- learning_evidence_packages 只聚合读取同租户反馈样本、学习提案、人工审核、变更预览、应用请求、最终确认决策和审计锁。
+- learning_evidence_packages 的 chain_status 只能表达审计/追溯状态，不得使用 applied、active、synced、live 等已生效含义。
+- learning_evidence_packages 对缺失环节只能输出 missing_steps，不得补写 preview、apply request、confirmation decision 或 audit lock。
+- learning_evidence_packages 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks 或平台。
+- learning_acceptance_snapshots 只聚合读取同租户 learning_evidence_packages，计算验收 checklist、summary_counts、risk_items 和 handoff_notes。
+- learning_acceptance_snapshots 的 snapshot_status 只能表达验收/交付检查状态，不得使用 applied、active、synced、live 等已生效含义。
+- learning_acceptance_snapshots 对缺失 preview、apply request、confirmation decision、audit lock 或反馈来源只能报告，不得创建、补全或修复缺失链路。
+- learning_acceptance_snapshots 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台或真实导出交付包。
+- learning_delivery_report_previews 只基于同租户 learning_acceptance_snapshots 聚合报告草案结构、摘要、风险说明、交付说明和脱敏预览。
+- learning_delivery_report_previews 的 report_status 只能表达报告预览/交付检查状态，不得使用 exported、sent、delivered、applied、active、synced、live 等已导出、已发送或已生效含义。
+- learning_delivery_report_previews 只能做本地 deterministic 脱敏检查；对 token/password/cookie/key-like 值、手机号、身份证号、银行卡号等只输出 redacted 或类别化摘要，不暴露原文敏感片段。
+- learning_delivery_report_previews 不得写真实报告文件到磁盘，不得生成 PDF/Word/Excel，不得提供 export/download/send 按钮、API 或点击逻辑。
+- learning_delivery_report_previews 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台或真实导出交付包。
+- report_export_requests 只基于同租户可见的 learning_delivery_report_previews 创建交付报告导出请求和人工审批闸门，必须绑定 tenant_id。
+- report_export_requests 的 request_status 只能表达 pending_approval、approved_for_later_export、rejected、blocked_by_risk 等门禁状态，不得表达 exported、downloaded、sent、delivered、synced、live、applied 等已导出、已发送或已生效状态。
+- report_export_requests 的 requested_format 只能表达 pdf_candidate、docx_candidate、html_candidate 等未来候选格式标签，不得生成真实文件。
+- preview_ready 的报告预览也必须先 pending_approval；blocked_by_risk、needs_more_evidence、incomplete 的报告预览不能直接 approved，只能 pending 或 blocked。
+- report_export_requests 的 approve 决策只能把门禁状态变为 approved_for_later_export，仍不得生成文件、写磁盘、下载、发送、同步平台或应用学习提案。
+- report_export_requests 的 reject 和 block 必须记录审批原因和风险确认状态。
+- report_export_requests 不得包含 exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at 等字段。
+- report_export_requests 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台或真实导出交付包。
+- report_export_plans 只基于同租户可见的 report_export_requests 和当前 delivery report preview 生成只读执行计划与候选产物清单预览，必须绑定 tenant_id。
+- report_export_plans 的 plan_status 只能表达计划状态，例如 plan_ready、waiting_for_approval、blocked_by_risk、incomplete，不得表达 exported、downloaded、sent、delivered、synced、live、applied 等已导出、已发送或已生效状态。
+- report_export_plans 的 planned_format 只能继承 request 的候选格式标签 pdf_candidate、docx_candidate、html_candidate，不得生成真实文件。
+- 只有 approved_for_later_export 且 source preview 可见、approval 决策完整、风险已确认、脱敏检查清晰的 request 可以得到 plan_ready。
+- pending_approval request 只能得到 waiting_for_approval；rejected 或 blocked_by_risk request 只能得到 blocked_by_risk。
+- 缺少 report preview、缺少 request、缺少 approval、风险未确认或脱敏摘要异常时只能输出 incomplete 或 blocked_by_risk，不得创建、补全或修复缺失链路。
+- artifact_manifest_preview 只是 manifest preview，不是真实文件 manifest；不得写磁盘、不得生成 PDF/Word/Excel/HTML、不得提供下载或发送动作。
+- report_export_plans 不得包含 exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at 等字段。
+- report_export_plans 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台或真实导出交付包。
+- report_export_plan_confirmations 只记录同租户可见 export plan 的最终确认、取消或阻断决策，必须绑定 tenant_id。
+- report_export_plan_confirmations 的 decision 只能是 confirm_for_later_generation、cancel_generation、block_generation，不得使用 generated、exported、downloaded、sent、delivered、synced、live、applied 等已生成、已导出、已发送或已生效语义。
+- 只有当前租户可见且 plan_status=plan_ready、脱敏检查 clear、manifest preview 完整、风险已确认的 export plan 可以记录 confirm_for_later_generation。
+- waiting_for_approval / incomplete / blocked_by_risk 的 export plan 只能记录 cancel_generation 或 block_generation，不能确认。
+- 风险未确认、脱敏检查异常、manifest preview 不完整时必须阻断或保持不可执行。
+- execution_lock 只表达未来真实导出前必须重新核验 tenant / plan / request / redaction / manifest / decision / risk 链路，不能触发真实文件生成、下载、发送、平台同步或学习提案应用。
+- report_export_plan_confirmations 不得包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at 等字段。
+- report_export_plan_confirmations 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台或真实导出交付包。
+- report_export_audit_evidence_packages 只聚合读取同租户可见的 delivery report preview、report export request、export plan 和 export plan confirmation。
+- report_export_audit_evidence_packages 的 package_status 只能表达执行前复核语义，例如 ready_for_pre_execution_review、waiting_for_confirmation、blocked_by_risk、incomplete_evidence，不得表达 generated、exported、downloaded、sent、delivered、synced、live、applied 等已生成、已导出、已发送或已生效状态。
+- report_export_audit_evidence_packages 对缺失 preview、request、plan、confirmation 只能输出 missing_steps 和 pre_execution_checklist 提醒，不得创建、补全或修复缺失链路。
+- pre_execution_checklist 只能展示未来真实导出前仍需人工复核的权限、脱敏、manifest preview、风险确认、最终确认、客户交付方式和执行链路复核要求；checklist 项不得触发真实生成、下载、发送、同步或应用。
+- report_export_audit_evidence_packages 即使完整链路 ready 也必须保持 executable_now=false，不能提供任何真实执行能力。
+- report_export_audit_evidence_packages 不得包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at 等字段。
+- report_export_audit_evidence_packages 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台或真实导出交付包。
+- report_export_execution_preflights 只聚合读取同租户可见的 report_export_audit_evidence_packages，必须绑定 tenant_id。
+- report_export_execution_preflights 的 preflight_status 只能表达未来真实导出前的预检状态，例如 preflight_ready_for_future_execution、waiting_for_pre_execution_review、blocked_by_risk、incomplete_evidence，不得表达 generated、exported、downloaded、sent、delivered、synced、live、applied 等已生成、已导出、已发送或已生效状态。
+- report_export_execution_preflights 对缺失证据、未最终确认、清单未 ready、风险未确认或 execution lock 不满足，只能输出 failure_reasons、manual_actions_required、blocking_risk_items 和对应预检状态，不得创建、补全或修复缺失链路。
+- report_export_execution_preflights 即使 preflight_ready_for_future_execution 也必须保持 executable_now=false，不能提供真实导出、文件生成、下载、发送、同步或应用能力。
+- report_export_execution_preflights 不得包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at 等字段。
+- report_export_execution_preflights 不得提供 export / download / send / sync / apply 字段、按钮、API、队列任务、后台 worker、文件路径或下载地址。
+- report_export_execution_preflights 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台或真实导出交付包。
+- report_export_execution_requests 只基于同租户可见的 report_export_execution_preflights 记录导出执行申请占位和二次人工授权闸门，必须绑定 tenant_id。
+- report_export_execution_requests 的 request_status 只能表达 requested_for_future_execution、waiting_for_second_authorization、blocked_before_execution、cancelled_before_execution 等门禁/占位语义，不得表达 generated、exported、downloaded、sent、delivered、synced、live、applied、queued、running、completed 等已执行、已排队或已生效含义。
+- 只有当前租户可见且 preflight_status=preflight_ready_for_future_execution 的 preflight 可以创建 requested_for_future_execution 或 waiting_for_second_authorization。
+- 如果 second_authorization_required=true，申请状态必须进入 waiting_for_second_authorization，authorization_status 只能表示 second_authorization_pending，不能表示 authorized、queued、running 或 completed。
+- waiting_for_pre_execution_review / incomplete_evidence / blocked_by_risk 的 preflight 不能创建 future execution request，只能记录 blocked_before_execution 或 cancelled_before_execution 门禁占位和 blocking_reasons。
+- execution_lock 只表达未来真实导出前必须重新核验 tenant / preflight / request / second authorization / risk 链路，不能触发真实导出、文件生成、下载、发送、平台同步或学习提案应用。
+- report_export_execution_requests 即使 request_status=requested_for_future_execution 也必须保持 executable_now=false，不能创建 job id、队列任务、后台 worker、文件路径或下载地址。
+- report_export_execution_requests 不得包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等字段。
+- report_export_execution_requests 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台、真实后台任务或真实导出交付包。
+- report_export_execution_authorizations 只基于同租户可见的 report_export_execution_requests 记录二次人工授权通过、拒绝、阻断或撤销门禁决策，必须绑定 tenant_id。
+- report_export_execution_authorizations 的 authorization_decision 只能表达 authorize_for_future_execution、reject_future_execution、block_before_execution、revoke_future_execution_authorization 等门禁/审计语义，不得表达 generated、exported、downloaded、sent、delivered、synced、live、applied、queued、running、completed 等已执行、已排队或已生效含义。
+- 只有当前租户可见且 request_status=waiting_for_second_authorization 或 requested_for_future_execution 的申请占位可以记录 authorize_for_future_execution。
+- blocked_before_execution / cancelled_before_execution 的申请只能拒绝、阻断或撤销，不能授权。
+- 风险未确认、execution lock 缺失、preflight/evidence/request 链路不完整或存在阻断原因时，不能记录 authorize_for_future_execution，只能阻断或保持不可执行。
+- authorization execution_lock 只表达未来真实导出前必须重新核验 tenant / preflight / request / authorization / risk / execution environment 链路，不能触发真实导出、文件生成、下载、发送、平台同步或学习提案应用。
+- report_export_execution_authorizations 即使 authorization_decision=authorize_for_future_execution 也必须保持 executable_now=false，不能创建 job id、队列任务、后台 worker、文件路径或下载地址。
+- report_export_execution_authorizations 不得包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等字段。
+- report_export_execution_authorizations 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台、真实后台任务或真实导出交付包。
+- report_export_authorization_evidence_snapshots 只聚合读取同租户可见的 delivery report preview、report export request、export plan、export plan confirmation、export audit evidence package、export execution preflight、export execution request 和 export execution authorization。
+- report_export_authorization_evidence_snapshots 的 snapshot_status 只能表达最终只读验收语义，例如 ready_for_internal_final_review、waiting_for_authorization、blocked_by_risk、incomplete_evidence，不得表达 generated、exported、downloaded、sent、delivered、synced、live、applied、queued、running、completed 等已执行、已排队或已生效含义。
+- report_export_authorization_evidence_snapshots 对缺失 preview、request、plan、confirmation、audit package、preflight、execution request 或 authorization 只能输出 missing_steps 和 final_readiness_checks 提醒，不得创建、补全或修复缺失链路。
+- 完整且 authorization_decision=authorize_for_future_execution 的链路可以得到 ready_for_internal_final_review，但仍必须保持 executable_now=false，不能创建 job id、队列任务、后台 worker、文件路径或下载地址。
+- rejected、blocked、revoked、cancelled、风险未确认或 execution lock 缺失时，report_export_authorization_evidence_snapshots 必须进入 blocked_by_risk、waiting_for_authorization 或 incomplete_evidence，并输出 deterministic risk_items / final_readiness_checks。
+- report_export_authorization_evidence_snapshots 不得包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等字段。
+- report_export_authorization_evidence_snapshots 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台、真实后台任务或真实导出交付包。
+- report_export_handoff_overviews 只聚合读取同租户可见的 report_export_authorization_evidence_snapshots，必须绑定 tenant_id。
+- report_export_handoff_overviews 的 handoff_status 只能表达只读移交语义，例如 ready_for_internal_handoff_review、waiting_for_final_snapshot、blocked_by_risk、incomplete_handoff_evidence，不得表达 generated、exported、downloaded、sent、delivered、synced、live、applied、queued、running、completed 等已执行、已排队或已生效含义。
+- report_export_handoff_overviews 对缺少最终快照、缺失步骤、风险项或 final readiness checks 未 ready 只能输出 internal_actions_required / risk_summary / handoff_sections 提醒，不得创建、补全或修复缺失链路。
+- 完整且 ready 的最终验收快照可以得到 ready_for_internal_handoff_review，但仍必须保持 executable_now=false，不能创建 job id、队列任务、后台 worker、文件路径或下载地址。
+- report_export_handoff_overviews 不得包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等字段。
+- report_export_handoff_overviews 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台、真实后台任务或真实导出交付包。
+- report_export_handoff_confirmations 只记录同租户可见 handoff overview 的确认、退回、阻断或取消门禁决策，必须绑定 tenant_id。
+- report_export_handoff_confirmations 的 confirmation_decision 只能表达 confirm_for_future_delivery_review、return_for_revision、block_before_delivery、cancel_before_delivery 等门禁/审计语义，不得表达 generated、exported、downloaded、sent、delivered、synced、live、applied、queued、running、completed 等已执行、已排队、已交付或已生效含义。
+- 只有当前租户可见且 handoff_status=ready_for_internal_handoff_review、商家摘要已确认、风险已确认、delivery lock 存在且上游 snapshot/handoff 链路完整的 handoff overview 可以记录 confirm_for_future_delivery_review。
+- waiting_for_final_snapshot / incomplete_handoff_evidence / blocked_by_risk 的 handoff overview 不能确认，只能记录 return_for_revision、block_before_delivery 或 cancel_before_delivery。
+- 商家摘要未确认、风险未确认、delivery lock 缺失或上游 snapshot/handoff 链路不完整时，必须阻断或保持不可交付。
+- delivery_lock 只表达未来真实交付前仍必须再次核验 tenant / handoff overview / final snapshot chain / merchant summary / risk / customer delivery method 链路，不能触发真实文件生成、交付包生成、下载、发送、平台同步或学习提案应用。
+- report_export_handoff_confirmations 即使 confirmation_decision=confirm_for_future_delivery_review 也必须保持 deliverable_now=false 和 executable_now=false，不能创建 job id、队列任务、后台 worker、文件路径、下载地址或客户交付任务。
+- report_export_handoff_confirmations 不得包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等字段。
+- report_export_handoff_confirmations 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台、真实后台任务、真实导出文件或真实交付包。
+- customer_delivery_method_confirmations 只基于同租户可见的 report_export_handoff_confirmations 记录客户交付方式确认占位和交付前复核说明，必须绑定 tenant_id。
+- customer_delivery_method_confirmations 的 delivery_method_status 只能表达 method_confirmed_for_future_review、waiting_for_customer_method_review、blocked_before_customer_delivery、cancelled_before_customer_delivery 等门禁/占位语义，不得表达 generated、exported、downloaded、sent、delivered、synced、live、applied、queued、running、completed 等已执行、已排队、已交付或已生效含义。
+- customer_delivery_method_confirmations 的 delivery_method_type 只能表达 manual_review_required、offline_customer_contact、platform_delivery_later 等未来复核方式标签，不代表已发送、已交付或已同步。
+- 只有当前租户可见且 confirmation_decision=confirm_for_future_delivery_review、客户联系方式已复核、交付说明已复核、delivery lock 存在且 handoff confirmation 链路完整的记录可以写入 method_confirmed_for_future_review。
+- return_for_revision / block_before_delivery / cancel_before_delivery 的 handoff confirmation 不能确认客户交付方式，只能记录 waiting_for_customer_method_review、blocked_before_customer_delivery 或 cancelled_before_customer_delivery 占位。
+- 客户联系方式未复核、交付说明未复核、delivery lock 缺失或上游链路不完整时，必须阻断或保持不可交付。
+- delivery_lock 只表达未来真实交付前仍必须再次核验 tenant / handoff confirmation / customer contact / delivery instructions / delivery method / risk 链路，不能触发真实交付、文件生成、附件生成、下载、发送、平台同步或学习提案应用。
+- customer_delivery_method_confirmations 即使 delivery_method_status=method_confirmed_for_future_review 也必须保持 deliverable_now=false 和 executable_now=false，不能创建 job id、队列任务、后台 worker、文件路径、下载地址、附件、客户链接或客户交付任务。
+- customer_delivery_method_confirmations 不得包含 generated_at / exported_at / downloaded_at / sent_at / delivered_at / synced_at / live_at / applied_at / queued_at / started_at / completed_at 等字段。
+- customer_delivery_method_confirmations 不得写入知识库、话术样本、商家规则、商家配置、模型设置、消息、发送记录、训练、真实模型、向量库、外部 Hooks、平台、真实后台任务、真实导出文件或真实交付包。
+- 不允许跨商家复用客户、话术、知识库。
+- 后续向量、embedding、检索索引引用和学习反馈数据必须绑定 tenant_id。
+- 后续向量数据库访问必须通过 VectorStoreProvider，不能在业务模块中散落具体向量库 SDK 调用。
+- 后续豆包 2.1 或其他模型调用必须通过 ModelProvider，不能把业务逻辑绑定到单一模型供应商。
+- 自主学习结果必须先形成待人工审核的版本化提案，支持回滚；AI 不允许静默自我改写商家知识、规则或话术配置。
+
